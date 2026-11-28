@@ -12,6 +12,7 @@ import { LOOT_NAME, lootMesh, type LootKind } from './loot';
 import { loadModel, restOn, shelfSurfaces, supportAt, type Proto } from './models';
 import { photoCanvas } from './photos';
 import { HOMES, ITEMS, type HomeId, type Room } from './story';
+import { paintedBlocks, plankFloor } from './surfaces';
 
 export interface Spot {
   id: string; kind: 'note' | 'item' | 'gate' | 'loot' | 'bed' | 'bench' | 'talk' | 'tape' | 'deck' | 'pipe' | 'season' | 'bus-door'; home?: HomeId; room: Room; at: Vec2;
@@ -25,7 +26,7 @@ export interface Homes {
   hideItem(id: string): void;
   /** В каком доме стоит точка (null — на улице). */
   inside(p: Vec2): HomeId | null;
-  update(t: number, camera: THREE.Vector3): void;
+  update(t: number, camera: THREE.Vector3, high: boolean): void;
 }
 
 const FLOOR = 0.05;
@@ -60,23 +61,18 @@ export async function buildHomes(scene: THREE.Scene, boxes: Box[], ballistics: B
     g.fillStyle = 'rgba(0,0,0,.35)'; g.fillRect(0, h - 4, w, 4);
     noise(g, w, h, 60, 0.18);
   }, [5, 1]) });
-  const outTex = canvasTex(32, 32, (g, w, h) => {
-    g.fillStyle = '#d8d4cc'; g.fillRect(0, 0, w, h);
-    g.strokeStyle = '#a8a49c';
-    for (let y = 0; y < h; y += 8) { g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke(); for (let x = (y / 8) % 2 ? 0 : 8; x < w; x += 16) { g.beginPath(); g.moveTo(x, y); g.lineTo(x, y + 8); g.stroke(); } }
-    noise(g, w, h, 80, 0.12);
-  }, [5, 1.5]);
-  const floorMat = new THREE.MeshLambertMaterial({ map: canvasTex(32, 32, (g, w, h) => {
-    g.fillStyle = '#4a3a2a'; g.fillRect(0, 0, w, h);
-    g.strokeStyle = '#2c2218';
-    for (let x = 0; x < w; x += 8) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke(); }
-    g.beginPath(); g.moveTo(0, 11); g.lineTo(8, 11); g.moveTo(8, 25); g.lineTo(16, 25); g.moveTo(16, 6); g.lineTo(24, 6); g.moveTo(24, 19); g.lineTo(32, 19); g.stroke();
-    noise(g, w, h, 70, 0.2);
-  }, [5, 5]) });
+  const outTex = paintedBlocks();
+  const floorMat = lambert({ map: plankFloor() });
   const ceilMat = lambert({ color: 0x2a2a2e });
   const roofMat = lambert({ color: 0x6a3a30 });
   const plinthMat = lambert({ color: 0x77736c }), trimMat = lambert({ color: 0xece6d8 }), railMat = lambert({ color: 0x3a3e46 });
-  const glassMat = lambert({ color: 0x2c3f5c });
+  const glassMat = new THREE.MeshPhongMaterial({ color: 0x42535f, specular: 0x7d8b91, shininess: 30, map: canvasTex(64, 96, (g, w, h) => {
+    const tint = g.createLinearGradient(0, 0, w * .4, h);
+    tint.addColorStop(0, '#becfd1'); tint.addColorStop(.48, '#87999a'); tint.addColorStop(.52, '#576b70'); tint.addColorStop(1, '#394950');
+    g.fillStyle = tint; g.fillRect(0, 0, w, h);
+    g.fillStyle = 'rgba(231,233,213,.27)'; g.fillRect(w * .13, 0, w * .042, h);
+    g.fillStyle = 'rgba(33,42,45,.46)'; g.fillRect(w * .49, 0, w * .026, h);
+  }) });
   const frameGeo = new THREE.BoxGeometry(1.5, 1.7, 0.1), glassGeo = new THREE.BoxGeometry(1.26, 1.46, 0.08), sillGeo = new THREE.BoxGeometry(1.7, 0.08, 0.22);
   const woodMat = lambert({ map: canvasTex(32, 32, (g, w, h) => {
     g.fillStyle = '#7a5a36'; g.fillRect(0, 0, w, h);
@@ -127,6 +123,7 @@ export async function buildHomes(scene: THREE.Scene, boxes: Box[], ballistics: B
   const doors = new Map<HomeId, Vec2>();
   const gates = new Map<HomeId, { mesh: THREE.Mesh; box: Box; B: THREE.Group; lamp: THREE.PointLight; saved: Map<THREE.Mesh, THREE.Material | THREE.Material[]> }>();
   const itemMeshes = new Map<string, THREE.Object3D>();
+  const interiors: { site: Vec2; rooms: THREE.Group[] }[] = [];
 
   for (const def of HOMES) {
     const site = SITE[def.id];
@@ -137,6 +134,7 @@ export async function buildHomes(scene: THREE.Scene, boxes: Box[], ballistics: B
     scene.add(g);
     const A = new THREE.Group(), B = new THREE.Group();
     g.add(A, B);
+    interiors.push({ site, rooms: [A, B] });
     const W = (x: number, z: number): Vec2 => ({ x: site.x + s * x, z: site.z + s * z });
     const solid = (x0: number, z0: number, x1: number, z1: number): Box => {
       const a = W(x0, z0), b = W(x1, z1);
@@ -150,8 +148,15 @@ export async function buildHomes(scene: THREE.Scene, boxes: Box[], ballistics: B
     const hh = hhFor(def.num);
     /** Стена: inside — номер грани коробки, которая смотрит в комнату (0 +x, 1 −x, 4 +z, 5 −z), −1 — перегородка. */
     const wall = (x0: number, z0: number, x1: number, z1: number, inside: number, y0 = 0, y1 = H, collide = true) => {
-      const mats = [0, 1, 2, 3, 4, 5].map((i) => (inside < 0 || i === inside ? inMat : outMat));
-      const m = new THREE.Mesh(new THREE.BoxGeometry(x1 - x0, y1 - y0, z1 - z0), mats);
+      const geo = new THREE.BoxGeometry(x1 - x0, y1 - y0, z1 - z0);
+      if (inside >= 0) {
+        const faces = Array.from(geo.index!.array), start = inside * 6;
+        geo.setIndex([...faces.slice(0, start), ...faces.slice(start + 6), ...faces.slice(start, start + 6)]);
+        geo.clearGroups();
+        geo.addGroup(0, 30, 0);
+        geo.addGroup(30, 6, 1);
+      }
+      const m = new THREE.Mesh(geo, inside < 0 ? inMat : [outMat, inMat]);
       m.position.set((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
       g.add(m);
       const b = collide ? solid(x0, z0, x1, z1) : null;
@@ -661,8 +666,13 @@ export async function buildHomes(scene: THREE.Scene, boxes: Box[], ballistics: B
     },
     hideItem(id) { const m = itemMeshes.get(id); if (m) m.visible = false; },
     inside(p) { for (const h of HOMES) { const c = SITE[h.id]; if (Math.abs(p.x - c.x) < 5 && Math.abs(p.z - c.z) < 5) return h.id; } return null; },
-    update(t, camera) {
+    update(t, camera, high) {
       staticTex.offset.set(Math.floor(t * 14) * 0.17, Math.floor(t * 14) * 0.29);
+      for (const { site, rooms } of interiors) {
+        const reach = (high ? 46 : 28) + (rooms[0].visible ? 3 : 0);
+        const show = (site.x - camera.x) ** 2 + (site.z - camera.z) ** 2 < reach * reach;
+        for (const room of rooms) room.visible = show;
+      }
       for (const { lamp } of gates.values()) {
         const origin = lamp.parent!.position, reach = lamp.visible ? 18 : 15;
         lamp.visible = lamp.intensity > 0 && (origin.x - camera.x) ** 2 + (origin.z - camera.z) ** 2 < reach * reach;

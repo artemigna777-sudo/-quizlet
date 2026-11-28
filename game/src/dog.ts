@@ -4,8 +4,9 @@
  */
 import * as THREE from 'three';
 import { CFG, type Vec2 } from './config';
-import { lambert } from './gfx';
+import { canvasTex, lambert } from './gfx';
 import { clearWalk, resolveCircle, walkPath, type Box } from './logic';
+import { surfaceGrain } from './surfaces';
 
 export type DogState = 'follow' | 'lead' | 'wait' | 'point';
 
@@ -35,7 +36,19 @@ export class Dog {
   pet() { this.petT = 2.4; this.path = []; this.barked = true; }
 
   constructor() {
-    const fur = lambert({ color: 0x7a5232 }), belly = lambert({ color: 0xa8845a }), dark = lambert({ color: 0x3a2618 });
+    const coat = typeof document === 'undefined' ? null : canvasTex(128, 96, (c, w, h) => {
+      surfaceGrain(c, w, h, [133, 88, 53], 52, .6);
+      for (let i = 0; i < 325; i++) {
+        const x = i * 37 % w, y = (i * 19 + (i >> 2)) % h;
+        c.strokeStyle = i % 3 ? 'rgba(218,168,101,.19)' : 'rgba(45,29,19,.26)';
+        c.lineWidth = .55;
+        c.beginPath(); c.moveTo(x, y); c.lineTo(x + 1.7, y + 2.6 + i % 3); c.stroke();
+      }
+    });
+    const fur = lambert({ map: coat, color: coat ? 0xffffff : 0x855835 });
+    const belly = lambert({ map: coat, color: coat ? 0xffe5c9 : 0xa8845a, emissive: 0x26180c, emissiveIntensity: .6 });
+    const dark = lambert({ color: 0x372720 });
+    const eyes = new THREE.MeshPhongMaterial({ color: 0x1b120c, specular: 0x756253, shininess: 48 });
     const add = (to: THREE.Object3D, geo: THREE.BufferGeometry, m: THREE.Material, x: number, y: number, z: number, rx = 0, rz = 0, sc?: [number, number, number]) => {
       const mesh = new THREE.Mesh(geo, m);
       mesh.position.set(x, y, z); mesh.rotation.set(rx, 0, rz);
@@ -46,9 +59,9 @@ export class Dog {
     };
     const Q = Math.PI / 2;
     // Туловище: грудь шире, круп уже, светлое брюхо.
-    add(this.mesh, new THREE.CapsuleGeometry(0.19, 0.5, 4, 10), fur, 0, 0.6, 0, Q);
-    add(this.mesh, new THREE.SphereGeometry(0.23, 10, 8), fur, 0, 0.62, 0.27, 0, 0, [1, 1.05, 1.1]);
-    add(this.mesh, new THREE.SphereGeometry(0.2, 10, 8), fur, 0, 0.6, -0.3);
+    add(this.mesh, new THREE.CapsuleGeometry(0.19, 0.5, 5, 14), fur, 0, 0.6, 0, Q);
+    add(this.mesh, new THREE.SphereGeometry(0.222, 15, 11), fur, 0, 0.623, 0.24, 0, 0, [1, 1.04, 1.29]);
+    add(this.mesh, new THREE.SphereGeometry(0.19, 14, 10), fur, 0, 0.6, -0.265, 0, 0, [1, 1.06, 1.21]);
     add(this.mesh, new THREE.CapsuleGeometry(0.13, 0.45, 3, 8), belly, 0, 0.5, 0.02, Q);
     add(this.mesh, new THREE.CylinderGeometry(0.11, 0.15, 0.3, 9), fur, 0, 0.76, 0.42, 0.75);
     // Ошейник с жетоном.
@@ -56,15 +69,28 @@ export class Dog {
     add(this.mesh, new THREE.CylinderGeometry(0.03, 0.03, 0.01, 8), new THREE.MeshBasicMaterial({ color: 0xe0c060 }), 0, 0.66, 0.53, Q);
     // Голова.
     this.head.position.set(0, 0.9, 0.55);
-    add(this.head, new THREE.SphereGeometry(0.155, 10, 8), fur, 0, 0, 0, 0, 0, [1, 0.95, 1.12]);
-    add(this.head, new THREE.CylinderGeometry(0.06, 0.095, 0.22, 9), belly, 0, -0.05, 0.2, Q);
-    add(this.head, new THREE.SphereGeometry(0.038, 8, 6), dark, 0, -0.03, 0.32);
-    add(this.head, new THREE.BoxGeometry(0.1, 0.02, 0.14), dark, 0, -0.105, 0.2);
+    add(this.head, new THREE.SphereGeometry(0.155, 16, 11), fur, 0, 0, 0, 0, 0, [1, 0.92, 1.13]);
+    add(this.head, new THREE.SphereGeometry(0.096, 12, 9), belly, 0, -.047, .176, -.11, 0, [1, .72, 1.43]);
+    add(this.head, new THREE.SphereGeometry(0.042, 10, 8), eyes, 0, -0.027, 0.295, 0, 0, [1.13, .79, .79]);
+    add(this.head, new THREE.SphereGeometry(.068, 10, 8), dark, 0, -.099, .172, 0, 0, [1, .25, 1.31]);
     for (const s of [-1, 1]) {
-      add(this.head, new THREE.ConeGeometry(0.06, 0.15, 6), dark, s * 0.1, 0.15, -0.03, -0.15, -s * 0.35);
-      add(this.head, new THREE.SphereGeometry(0.024, 6, 5), new THREE.MeshBasicMaterial({ color: 0x0c0806 }), s * 0.07, 0.035, 0.135);
+      add(this.head, new THREE.ConeGeometry(0.065, 0.158, 9), dark, s * 0.097, 0.145, -0.03, -0.15, -s * 0.35, [1, 1, .66]);
+      add(this.head, new THREE.SphereGeometry(.023, 9, 7), eyes, s * .079, .036, .136, 0, 0, [.87, .88, 1]);
     }
-    add(this.head, new THREE.BoxGeometry(0.02, 0.17, 0.015), new THREE.MeshBasicMaterial({ color: 0xf0e0c8 }), 0.085, 0.03, 0.14, 0, 0.45);
+    const scar = new THREE.BufferGeometry(), vertices: number[] = [], indices: number[] = [];
+    for (let i = 0; i <= 6; i++) {
+      const k = i / 6, y = .117 - k * .151, mid = .033 + k * .076;
+      const width = .002 + Math.sin(Math.PI * k) * .006;
+      for (const x of [mid - width, mid + width]) {
+        const z = Math.sqrt(.155 ** 2 - x * x - (y / .92) ** 2) * 1.13 + .002;
+        vertices.push(x, y, z);
+      }
+      if (i) indices.push(i * 2 - 2, i * 2, i * 2 - 1, i * 2 - 1, i * 2, i * 2 + 1);
+    }
+    scar.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+    scar.setIndex(indices);
+    scar.computeVertexNormals();
+    add(this.head, scar, lambert({ color: 0xcead84 }), 0, 0, 0).castShadow = false;
     this.mesh.add(this.head);
     // Лапы: бедро, голень, стопа.
     for (const [x, z] of [[-0.12, 0.3], [0.12, 0.3], [-0.12, -0.32], [0.12, -0.32]]) {

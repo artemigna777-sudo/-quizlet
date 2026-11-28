@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { canvasTex, lambert } from './gfx';
+import { surfaceGrain } from './surfaces';
 import type { Vec2 } from './config';
 import type { Box } from './logic';
 import { DEPOT } from './season2';
@@ -38,16 +39,18 @@ export function buildRouteBus(d: YardKit, boxes: Box[], movePane: (mesh: THREE.M
   const right = X + half;
   const wheelRadius = .478;
   const axles = [front + 1.74, rear - 2.74];
-  const paint = (main: string, chips: string) => lambert({ map: canvasTex(64, 40, (g) => {
-    g.fillStyle = main; g.fillRect(0, 0, 64, 40);
+  const paint = (main: number, chips: string) => lambert({ map: canvasTex(160, 96, (g, w, h) => {
+    surfaceGrain(g, w, h, [main >> 16, (main >> 8) & 255, main & 255], 471, .57);
+    const dirt = g.createLinearGradient(0, h * .64, 0, h);
+    dirt.addColorStop(0, 'rgba(43,41,36,0)'); dirt.addColorStop(1, 'rgba(41,36,33,.26)');
+    g.fillStyle = dirt; g.fillRect(0, h * .64, w, h * .36);
     g.fillStyle = chips;
-    for (let i = 0; i < 95; i++) g.fillRect(i * 37 % 64, (i * 19 + (i >> 2)) % 40, 1 + i % 4, 1);
-    g.fillStyle = '#352b2566'; g.fillRect(0, 36, 64, 4);
+    for (let i = 0; i < 98; i++) g.fillRect(i * 67 % w, (i * 27 + (i >> 2)) % h, .4 + i % 4, .5 + (i % 3) * .4);
   }, [2, 1]) });
-  const body = paint('#b7a074', '#78614c'), ivory = paint('#c0b496', '#9c8d74');
-  const stripe = paint('#536958', '#3c5040'), metal = lambert({ color: 0x505451 });
-  const rubber = lambert({ color: 0x29282a }), seat = paint('#454c46', '#5f6050');
-  const floorMat = paint('#555553', '#63615a'), rail = lambert({ color: 0xa29982 });
+  const body = paint(0xb7a074, '#78614c8c'), ivory = paint(0xc0b496, '#9c8d748c');
+  const stripe = paint(0x536958, '#3c50408c'), metal = lambert({ color: 0x505451 });
+  const rubber = lambert({ color: 0x29282a }), seat = paint(0x454c46, '#5f605091');
+  const floorMat = paint(0x555553, '#63615a91'), rail = lambert({ color: 0xa29982 });
   const amber = lambert({ color: 0xc17b3b }), red = lambert({ color: 0x843d34 });
   const pale = lambert({ color: 0xc5b28e });
 

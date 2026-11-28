@@ -1,34 +1,38 @@
 /** Припасы и оружие: как выглядят и как называются. Всё рисуется кодом. */
 import * as THREE from 'three';
 import { canvasTex, lambert } from './gfx';
+import { surfaceGrain } from './surfaces';
 
 export type LootKind = 'food' | 'water' | 'ammo' | 'axe' | 'gun' | 'parts';
 export const LOOT_NAME: Record<LootKind, string> = { food: 'консервы', water: 'вода', ammo: 'патроны', axe: 'топор', gun: 'автомат', parts: 'детали' };
 const basic = (color: number) => new THREE.MeshBasicMaterial({ color });
 const part = (g: THREE.Group, geo: THREE.BufferGeometry, mat: THREE.Material, x = 0, y = 0, z = 0, rx = 0, rz = 0) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.rotation.set(rx, 0, rz); g.add(m); return m; };
+let axeTemplate: THREE.Group | undefined, gunTemplate: THREE.Group | undefined;
 
 /** Топор и автомат — и на земле, и в руках. */
 export function axeMesh(): THREE.Group {
+  if (axeTemplate) return axeTemplate.clone();
   const g = new THREE.Group();
-  const wood = lambert({ map: canvasTex(32, 64, (c) => {
-    c.fillStyle = '#8b5c37'; c.fillRect(0, 0, 32, 64);
-    for (let x = 0; x < 32; x += 2) {
-      c.strokeStyle = x % 4 ? '#a57a4b' : '#593d27';
-      c.beginPath(); c.moveTo(x, 0); c.bezierCurveTo(x - 4, 24, x + 3, 41, x - 1, 64); c.stroke();
+  const wood = lambert({ map: canvasTex(96, 192, (c, w, h) => {
+    surfaceGrain(c, w, h, [140, 96, 62], 51, .55);
+    for (let x = 0; x < w; x += 3) {
+      c.strokeStyle = x % 2 ? '#bf99604a' : '#4d2f1b57'; c.lineWidth = .65 + (x % 5) * .13;
+      c.beginPath(); c.moveTo(x, 0); c.bezierCurveTo(x - 8, h * .32, x + 6, h * .64, x - 3, h); c.stroke();
     }
   }) });
-  const forged = lambert({ map: canvasTex(32, 32, (c) => {
-    c.fillStyle = '#555359'; c.fillRect(0, 0, 32, 32);
-    for (let i = 0; i < 90; i++) {
-      c.fillStyle = i % 3 ? '#686970' : '#775239';
-      c.fillRect(i * 17 % 31, (i * 11 + (i >> 1)) % 31, 1 + i % 3, 1);
+  const forged = new THREE.MeshPhongMaterial({ shininess: 17, specular: 0x42474a, map: canvasTex(96, 96, (c, w, h) => {
+    surfaceGrain(c, w, h, [78, 79, 81], 101, .75);
+    for (let i = 0; i < 66; i++) {
+      c.fillStyle = i % 3 ? '#9a9ea439' : '#83543365';
+      c.fillRect(i * 29 % w, (i * 11 + (i >> 1)) % h, .65 + i % 4, .65);
     }
   }) });
-  const edge = lambert({ color: 0xb7c2c9 }), leather = lambert({ color: 0x433227 });
+  const edge = new THREE.MeshPhongMaterial({ color: 0x9ca5a7, shininess: 40, specular: 0x9a9b98 });
+  const leather = lambert({ color: 0x433227 });
   const handle = new THREE.LatheGeometry([
     [.012, -.334], [.027, -.323], [.026, -.295], [.017, -.24], [.017, -.1],
     [.021, .05], [.018, .17], [.022, .255], [.019, .305], [.008, .319],
-  ].map(([r, y]) => new THREE.Vector2(r, y)), 10);
+  ].map(([r, y]) => new THREE.Vector2(r, y)), 16);
   const positions = handle.attributes.position;
   for (let i = 0; i < positions.count; i++) {
     const y = positions.getY(i);
@@ -41,7 +45,7 @@ export function axeMesh(): THREE.Group {
   profile.quadraticCurveTo(.12, .31, .207, .342);
   profile.quadraticCurveTo(.239, .249, .187, .157);
   profile.quadraticCurveTo(.148, .177, .068, .197); profile.closePath();
-  const head = new THREE.ExtrudeGeometry(profile, { depth: .030, bevelEnabled: true, bevelSegments: 1, bevelThickness: .006, bevelSize: .006, steps: 1, curveSegments: 5 });
+  const head = new THREE.ExtrudeGeometry(profile, { depth: .030, bevelEnabled: true, bevelSegments: 2, bevelThickness: .006, bevelSize: .006, steps: 1, curveSegments: 8 });
   const uv = head.attributes.uv;
   for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 8, uv.getY(i) * 9);
   part(g, head, forged, 0, 0, -.015);
@@ -54,9 +58,11 @@ export function axeMesh(): THREE.Group {
     const strip = part(g, new THREE.CylinderGeometry(.020, .020, .014, 9), leather, -Math.sin((y + .33) * 6.2) * .022, y, 0, .19);
     strip.scale.z = .83;
   }
-  return g;
+  axeTemplate = g;
+  return g.clone();
 }
 export function gunMesh(): THREE.Group {
+  if (gunTemplate) return gunTemplate.clone();
   const g = new THREE.Group();
   const steel = lambert({ map: canvasTex(32, 32, (c) => {
     c.fillStyle = '#41444b'; c.fillRect(0, 0, 32, 32);
@@ -88,7 +94,8 @@ export function gunMesh(): THREE.Group {
   part(g, new THREE.BoxGeometry(0.012, 0.018, 0.083), dark, 0, -0.064, 0.082);
   part(g, new THREE.BoxGeometry(0.024, 0.014, 0.068), edge, 0.036, 0.017, 0.007);
   for (const z of [-0.072, 0.075, 0.182]) for (const x of [-0.029, 0.029]) part(g, new THREE.SphereGeometry(0.006, 6, 4), edge, x, 0.007, z);
-  return g;
+  gunTemplate = g;
+  return g.clone();
 }
 export function lootMesh(kind: LootKind): THREE.Group {
   const g = new THREE.Group();

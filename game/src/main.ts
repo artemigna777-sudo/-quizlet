@@ -33,6 +33,7 @@ import { VOICE_DUR } from './voicedur';
 import { AREA, buildWorld, inArea } from './world';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+const changeText = (id: string, text: string) => { const node = $(id); if (node.textContent !== text) node.textContent = text; };
 const REPLAY_KEY = `${CFG.saveKey}:season2-replay`;
 const replaying = new URLSearchParams(location.search).get('replay') === '2';
 const saveKey = replaying ? REPLAY_KEY : CFG.saveKey;
@@ -70,7 +71,8 @@ async function boot() {
   await Promise.allSettled([document.fonts.load('700 54px Caveat'), document.fonts.load('20px Russo')]);
 
   const canvas = $<HTMLCanvasElement>('view');
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: matchMedia('(pointer: coarse)').matches ? 'low-power' : 'high-performance' });
+  const mobile = matchMedia('(pointer: coarse)').matches;
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: !mobile, alpha: false, powerPreference: mobile ? 'low-power' : 'high-performance' });
   renderer.setPixelRatio(1);
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -146,6 +148,7 @@ async function boot() {
   const zoya = makePerson('zoya');
   zoya.play('idle');
   world.scene.add(zoya.root);
+  const dogShadow = world.contactShadow(.77, 1.32), zoyaShadow = world.contactShadow(.77, .77);
   world.boxes.push({ minX: -7.65, maxX: -7.15, minZ: 9.35, maxZ: 9.85 });
   const spots: Spot[] = [...homes.spots, ...places.spots, ...apartments.spots, ...seasonWorld.spots, { id: 'talk:zoya', kind: 'talk', room: 'A', at: { x: -7.4, z: 9.6 }, title: 'Тётя Зоя', text: '', mesh: null }];
   startBtn.textContent = st.intro || st.free ? 'ПРОДОЛЖИТЬ' : 'ИГРАТЬ';
@@ -210,6 +213,10 @@ async function boot() {
   const adaptive = new RenderQuality(input.touch);
   let high = false, drawOnce = true;
   const updateProps = propVisibility(world.scene);
+  const groundShade = (x: number, z: number, floor: number) => {
+    if (floor > .14 || apartments.inside({ x, z })) return floor + .026;
+    return homes.inside({ x, z }) === null ? .067 : .092;
+  };
   world.scene.traverse((o) => {
     const m = o as THREE.Mesh;
     if (!m.isMesh) return;
@@ -231,7 +238,7 @@ async function boot() {
   };
   const resize = () => {
     const w = innerWidth, h = innerHeight;
-    const height = selected === 'auto' ? adaptive.height : selected === 'high' ? 480 : input.touch ? 236 : CFG.pixels;
+    const height = selected === 'auto' ? adaptive.height : selected === 'high' ? 576 : input.touch ? 236 : CFG.pixels;
     const k = Math.max(1, Math.min(w, h) / height, Math.max(w, h) / 1440);
     renderer.setSize(Math.round(w / k), Math.round(h / k), false);
     drawOnce = true;
@@ -1199,9 +1206,9 @@ async function boot() {
     const nearDog = mode === 'play' && !near && !spot && !climbTarget && canPetDog();
     const label = mode !== 'play' ? '' : near ? `взять: ${near.title.toLowerCase()}` : climbTarget?.label ?? (spot ? spotLabel(spot) : nearDog ? 'погладить Тузика' : '');
     $('prompt').style.display = label ? 'block' : 'none';
-    $('promptText').textContent = label ? (input.touch ? label : `E — ${label}`) : '';
+    changeText('promptText', label ? (input.touch ? label : `E — ${label}`) : '');
     $('bAct').style.display = label && input.touch ? 'flex' : 'none';
-    $('bAct').textContent = climbTarget ? 'ЛЕЗТЬ' : nearDog ? 'ГЛАДИТЬ' : near || spot?.kind === 'item' || spot?.kind === 'loot' || spot?.kind === 'tape' ? 'ВЗЯТЬ' : spot?.kind === 'note' ? 'ЧИТАТЬ' : spot?.kind === 'deck' ? 'ПЛЁНКА' : spot?.kind === 'pipe' ? 'СТУК' : spot?.kind === 'season' ? 'ДЕЙСТВИЕ' : 'ДВЕРЬ';
+    changeText('bAct', climbTarget ? 'ЛЕЗТЬ' : nearDog ? 'ГЛАДИТЬ' : near || spot?.kind === 'item' || spot?.kind === 'loot' || spot?.kind === 'tape' ? 'ВЗЯТЬ' : spot?.kind === 'note' ? 'ЧИТАТЬ' : spot?.kind === 'deck' ? 'ПЛЁНКА' : spot?.kind === 'pipe' ? 'СТУК' : spot?.kind === 'season' ? 'ДЕЙСТВИЕ' : 'ДВЕРЬ');
     if (flashT > 0) flashT = Math.max(0, flashT - dt * 1.2);
     $('flash').style.opacity = String(flashT);
     if (hitT > 0) hitT = Math.max(0, hitT - dt * 2);
@@ -1222,7 +1229,7 @@ async function boot() {
     $('effort').classList.toggle('winded', effort.winded);
     $('bQuiet').setAttribute('aria-pressed', String(player.quiet));
     $('needs').classList.toggle('low', st.vit.food < 20 || st.vit.water < 20);
-    $('clock').textContent = siege ? `☾ до рассвета ${Math.floor(Math.max(0, siege.left) / 60)}:${String(Math.floor(Math.max(0, siege.left) % 60)).padStart(2, '0')}` : `${daylight(st.tod) < 0.25 ? '☾' : '☀'} ${clockText(st.tod)}`;
+    changeText('clock', siege ? `☾ до рассвета ${Math.floor(Math.max(0, siege.left) / 60)}:${String(Math.floor(Math.max(0, siege.left) % 60)).padStart(2, '0')}` : `${daylight(st.tod) < 0.25 ? '☾' : '☀'} ${clockText(st.tod)}`);
     sound.setPressure(p);
     if (toastT > 0) { toastT -= dt; if (toastT <= 0) $('toast').style.opacity = '0'; }
 
@@ -1233,7 +1240,7 @@ async function boot() {
     world.update(t, cameraPosition);
     updateProps(cameraPosition, !high);
     seasonWorld.update(cameraPosition, high);
-    homes.update(t, cameraPosition);
+    homes.update(t, cameraPosition, high);
     apartments.update(t, cameraPosition, high);
     ballistics.update(dt);
     murka.visible = revealed(st, 'zoya');
@@ -1242,6 +1249,12 @@ async function boot() {
       if (!murkaSaid && mode === 'play' && Math.hypot(player.pos.x - murka.position.x, player.pos.z - murka.position.z) < 3) { murkaSaid = true; sound.say('h_murka'); toast('Мурка ест из своей миски.', 4); }
     }
     hero.update(player, dt, cine.active, cine.heroMark, arms.cur);
+    dogShadow.visible = dog.mesh.visible && cameraPosition.distanceToSquared(dog.mesh.position) < 28 * 28;
+    dogShadow.position.set(dog.pos.x, groundShade(dog.pos.x, dog.pos.z, dog.floor), dog.pos.z);
+    dogShadow.rotation.y = dog.mesh.rotation.y;
+    const zp = zoya.root.position;
+    zoyaShadow.visible = zoya.root.visible && cameraPosition.distanceToSquared(zp) < 22 * 22;
+    zoyaShadow.position.set(zp.x, groundShade(zp.x, zp.z, zp.y), zp.z);
     arms.show(!cine.active && (mode === 'play' || mode === 'peek') && !player.readingPalm);
     player.showFlash(!cine.active);
     zoya.update(dt);

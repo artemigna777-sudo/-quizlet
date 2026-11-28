@@ -4,7 +4,7 @@ import { rng } from './logic';
 
 /** Пятна и тени с запечённой прозрачностью, один материал на все кварталы. */
 export function streetWear() {
-  const map = canvasTex(192, 64, (ctx) => {
+  const map = canvasTex(256, 64, (ctx) => {
     const shadow = ctx.createRadialGradient(32, 32, 1, 32, 32, 29);
     shadow.addColorStop(0, 'rgba(18,21,19,.68)');
     shadow.addColorStop(.43, 'rgba(21,28,23,.45)');
@@ -37,16 +37,23 @@ export function streetWear() {
       ctx.fillStyle = ['#44413169', '#bb8b4d91', '#61523b96', '#9e734f81', '#d6ae6a78'][i % 5];
       ctx.fillRect(160 + Math.cos(angle) * r, 32 + Math.sin(angle) * r, 1 + random() * 3, 1 + random() * 2);
     }
+    // Прямоугольная контактная тень под стеной. Плавные края скрывают границу карты.
+    for (let i = 0; i < 11; i++) {
+      ctx.beginPath();
+      if (ctx.roundRect) ctx.roundRect(194 + i, 2 + i, 60 - i * 2, 60 - i * 2, 7);
+      else ctx.rect(194 + i, 2 + i, 60 - i * 2, 60 - i * 2);
+      ctx.fillStyle = 'rgba(15,19,18,.085)'; ctx.fill();
+    }
   });
   map.wrapS = map.wrapT = THREE.ClampToEdgeWrapping;
   map.minFilter = THREE.LinearMipmapLinearFilter;
   return new THREE.MeshBasicMaterial({ map, transparent: true, depthWrite: false, color: 0xffffff });
 }
 
-export function wearPatch(kind: 'shadow' | 'water' | 'leaves', x: number, y: number, z: number, width: number, depth: number, angle = 0) {
-  const page = kind === 'shadow' ? 0 : kind === 'water' ? 1 : 2;
+export function wearPatch(kind: 'shadow' | 'water' | 'leaves' | 'building', x: number, y: number, z: number, width: number, depth: number, angle = 0) {
+  const page = { shadow: 0, water: 1, leaves: 2, building: 3 }[kind];
   const geometry = new THREE.PlaneGeometry(width, depth).rotateX(-Math.PI / 2).rotateY(angle).translate(x, y, z);
   const uv = geometry.getAttribute('uv');
-  for (let i = 0; i < uv.count; i++) uv.setX(i, (page * 64 + .5 + uv.getX(i) * 63) / 192);
+  for (let i = 0; i < uv.count; i++) uv.setX(i, (page * 64 + .5 + uv.getX(i) * 63) / 256);
   return geometry;
 }

@@ -14,6 +14,7 @@ import { daylight } from './survival';
 import { SEASON_BLOCKS } from './season2';
 import { buildSky } from './sky';
 import { streetWear, wearPatch } from './street-wear';
+import { concretePaving, surfaceGrain } from './surfaces';
 
 export interface Lamp { x: number; z: number; lx: number; lz: number; head: THREE.Mesh; mode: 'on' | 'off' | 'flicker'; phase: number }
 export interface World {
@@ -34,6 +35,7 @@ export interface World {
   /** Тени от солнца и луны (режим «высокое качество»). */
   setShadows(on: boolean): void;
   setBudget(on: boolean): void;
+  contactShadow(width: number, depth: number): THREE.Mesh;
   update(t: number, cam: THREE.Vector3): void;
 }
 /** Кварталы, которые строят другие модули: двор и магазин. */
@@ -62,14 +64,15 @@ export function buildWorld(): World {
   const sc = sun.shadow.camera;
   sc.left = -34; sc.right = 34; sc.top = 34; sc.bottom = -34; sc.near = 1; sc.far = 140;
   sun.shadow.bias = -0.0012;
-  sun.shadow.normalBias = 0.06;
+  sun.shadow.normalBias = .034;
+  sun.shadow.radius = 2.7;
   const sunDir = new THREE.Vector3(-6, 12, 4).normalize();
 
   const half = (CFG.blocks / 2) * CFG.pitch;
   const span = half * 2 + 40;
   const boxes: Box[] = [];
   const facades: Facade[] = [];
-  const blocks: Array<{ x: number; z: number; group: THREE.Group }> = [];
+  const blocks: { x: number; z: number; group: THREE.Group; crowns: [THREE.Mesh | null, THREE.Mesh | null] }[] = [];
   const lootSites: Vec2[] = [];
   const nooks: Vec2[] = [];
   const houses: Array<{ box: Box; h: number }> = [];
@@ -77,13 +80,15 @@ export function buildWorld(): World {
   const solid = (x: number, z: number, w: number, d: number, maxY?: number, minY?: number) => { const b = { minX: x - w / 2, maxX: x + w / 2, minZ: z - d / 2, maxZ: z + d / 2, maxY, minY }; boxes.push(b); return b; };
 
   // ───────── Земля и разметка ─────────
-  const asphalt = canvasTex(64, 64, (g, w, h) => {
-    g.fillStyle = '#55575a'; g.fillRect(0, 0, w, h);
-    grain(g, w, h, 500, 0.22);
-    g.strokeStyle = '#444647';
-    g.beginPath(); g.moveTo(10, 0); g.lineTo(18, 20); g.lineTo(12, 40); g.lineTo(22, 64); g.stroke();
-  }, [span / 4, span / 4]);
-  asphalt.minFilter = THREE.LinearMipmapLinearFilter;
+  const asphalt = canvasTex(256, 256, (g, w, h) => {
+    surfaceGrain(g, w, h, [76, 80, 80], 735, .8);
+    grain(g, w, h, 500, .22);
+    g.strokeStyle = 'rgba(43,45,44,.36)'; g.lineWidth = 1.15;
+    for (const [x, y, d] of [[91, 14, 1], [22, 182, -1], [175, 98, 1]]) {
+      g.beginPath(); g.moveTo(x, y); g.lineTo(x + d * 18, y + 8); g.lineTo(x + d * 24, y + 23);
+      g.lineTo(x + d * 39, y + 35); g.lineTo(x + d * 44, y + 54); g.stroke();
+    }
+  }, [span / 7, span / 7]);
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(span, span), new THREE.MeshLambertMaterial({ map: asphalt }));
   ground.rotation.x = -Math.PI / 2;
   scene.add(ground);
@@ -160,18 +165,26 @@ export function buildWorld(): World {
   const roofFlat = lambert({ color: 0x3a3a40 });
   const roofCol = [0x7a3a30, 0x4a5560, 0x5a6a4a, 0x6a4a3a].map((c) => lambert({ color: c }));
   const grassMat = new THREE.MeshLambertMaterial({ map: canvasTex(32, 32, (g, w, h) => { g.fillStyle = '#56733f'; g.fillRect(0, 0, w, h); for (let i = 0; i < 160; i++) { g.fillStyle = r() < 0.5 ? '#48652f' : '#6a8a4a'; g.fillRect(Math.floor(r() * w), Math.floor(r() * h), 1, 2); } }, [10, 10]) });
-  const slabMat = new THREE.MeshLambertMaterial({ map: canvasTex(32, 32, (g) => { g.fillStyle = '#7c7c80'; g.fillRect(0, 0, 32, 32); g.strokeStyle = '#5a5a5e'; g.strokeRect(0, 0, 32, 32); }, [8, 8]) });
+  const slabMat = lambert({ map: concretePaving() });
   const dark = lambert({ color: 0x1c1c20 });
   const metal = lambert({ color: 0x5a5e66 });
 
   const detail: THREE.BufferGeometry[] = [], rails: THREE.BufferGeometry[] = [], curbs: THREE.BufferGeometry[] = [];
   const concrete = lambert({ color: 0x8a8a8e }), railing = lambert({ color: 0x4a5560 }), curb = lambert({ color: 0xa8a8a4 });
   const wear = streetWear(), patches: THREE.BufferGeometry[] = [];
+  const contactShadow = (width: number, depth: number) => {
+    const mesh = new THREE.Mesh(wearPatch('shadow', 0, 0, 0, width, depth), wear);
+    mesh.visible = false;
+    scene.add(mesh);
+    return mesh;
+  };
   const consolidate = (group: THREE.Group, material: THREE.Material, pieces: THREE.BufferGeometry[]) => {
-    if (!pieces.length) return;
-    group.add(new THREE.Mesh(mergeGeometries(pieces), material));
+    if (!pieces.length) return null;
+    const mesh = new THREE.Mesh(mergeGeometries(pieces), material);
+    group.add(mesh);
     pieces.forEach((piece) => piece.dispose());
     pieces.length = 0;
+    return mesh;
   };
   let replaceBlock = false;
   const bit = (to: THREE.BufferGeometry[], w: number, h: number, d: number, x: number, y: number, z: number) => { if (replaceBlock) return; const g = new THREE.BoxGeometry(w, h, d); g.translate(x, y, z); to.push(g); };
@@ -195,11 +208,12 @@ export function buildWorld(): World {
   const building = (x: number, z: number, w: number, d: number, h: number, tex: (rx: number, ry: number) => THREE.Texture, bay: number, floorH: number, tile: GlassTile) => {
     const fl = Math.round(h / floorH);
     const mx = lambert({ map: tex(Math.max(1, Math.round(d / bay)), fl) }), mz = lambert({ map: tex(Math.max(1, Math.round(w / bay)), fl) });
-    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), [mx, mx, roofFlat, roofFlat, mz, mz]);
+    const m = facadeShell(w, h, d, [mx, roofFlat, mz]);
     m.position.set(x, h / 2, z);
     scene.add(m);
     const wall = solid(x, z, w, d, h);
     houses.push({ box: wall, h });
+    if (!replaceBlock) patches.push(wearPatch('building', x + .4, .055, z + .44, w + 3, d + 3));
     if (!replaceBlock) facades.push({ box: wall, height: h, tilesX: mz.map!.repeat.x, tilesZ: mx.map!.repeat.x, rows: fl, tile });
     dress(x, z, w, d, h, floorH, floorH === 3 && h > 8);
     return m;
@@ -244,20 +258,22 @@ export function buildWorld(): World {
   }, [2, 2]);
   const trunkMat = lambert({ map: barkTex });
   const trunkGeo = new THREE.CylinderGeometry(0.58, 1, 1, 7);
-  const foliageGeo = new THREE.IcosahedronGeometry(1, 1);
-  const foliagePos = foliageGeo.getAttribute('position');
-  for (let i = 0; i < foliagePos.count; i++) {
-    const x = foliagePos.getX(i), y = foliagePos.getY(i), z = foliagePos.getZ(i);
-    const shape = .98 + .16 * Math.sin(x * 8 + y * 9) * Math.cos(z * 7 - x * 5);
-    foliagePos.setXYZ(i, x * shape, y * shape, z * shape);
-  }
-  foliageGeo.computeVertexNormals();
-  const treePieces = new Map<THREE.Material, THREE.BufferGeometry[]>();
+  const crownGeometry = (detail: number) => {
+    const geo = new THREE.IcosahedronGeometry(1, detail), positions = geo.getAttribute('position');
+    for (let i = 0; i < positions.count; i++) {
+      const x = positions.getX(i), y = positions.getY(i), z = positions.getZ(i);
+      const shape = .98 + .13 * Math.sin(x * 6 + y * 7) * Math.cos(z * 6 - x * 4);
+      positions.setXYZ(i, x * shape, y * shape, z * shape);
+    }
+    // Сохраняем радиальные нормали, чтобы свет по кроне растекался плавно.
+    return geo;
+  };
+  const foliageGeo = crownGeometry(2), foliageFar = crownGeometry(1);
+  const bark: THREE.BufferGeometry[] = [], leaves: THREE.BufferGeometry[] = [], distantLeaves: THREE.BufferGeometry[] = [];
   const treeMatrix = new THREE.Matrix4(), treeQ = new THREE.Quaternion(), treeScale = new THREE.Vector3(), treePos = new THREE.Vector3();
   const branchDir = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
-  const treePiece = (geo: THREE.BufferGeometry, mat: THREE.Material, tint?: THREE.Color) => {
+  const treePiece = (geo: THREE.BufferGeometry, pieces: THREE.BufferGeometry[], tint?: THREE.Color) => {
     treeMatrix.compose(treePos, treeQ, treeScale);
-    const pieces = treePieces.get(mat) ?? [];
     const piece = geo.clone().applyMatrix4(treeMatrix);
     if (tint) {
       const points = geo.getAttribute('position'), colors = new Float32Array(points.count * 3);
@@ -268,7 +284,6 @@ export function buildWorld(): World {
       piece.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     }
     pieces.push(piece);
-    treePieces.set(mat, pieces);
   };
   const tree = (x: number, z: number) => {
     const h = 2.2 + r() * 1.6;
@@ -281,24 +296,26 @@ export function buildWorld(): World {
     patches.push(wearPatch('shadow', x + .42, .057, z + .48, crown * 3.2, crown * 2.35, angle));
     patches.push(wearPatch('leaves', x + .18, .061, z + .24, crown * 2.9, crown * 2.6, angle));
     treeQ.identity(); treePos.set(x, h * 0.58, z); treeScale.set(0.19, h * 1.16, 0.19);
-    treePiece(trunkGeo, trunkMat);
+    treePiece(trunkGeo, bark);
     for (let i = 0; i < 5; i++) {
       const a = angle + i * 2.39996, reach = crown * (0.38 + (i % 3) * 0.17);
       const bx = Math.cos(a) * reach, bz = Math.sin(a) * reach, baseY = h * (0.48 + i * 0.09), by = h * 0.42;
       branchDir.set(bx, by, bz);
       treeScale.set(0.105 - i * 0.008, branchDir.length(), 0.105 - i * 0.008);
       treeQ.setFromUnitVectors(up, branchDir.normalize()); treePos.set(x + bx * 0.5, baseY + by * 0.5, z + bz * 0.5);
-      treePiece(trunkGeo, trunkMat);
+      treePiece(trunkGeo, bark);
       const size = crown * (0.53 + (i % 3) * 0.12);
       treeQ.setFromAxisAngle(up, a); treePos.set(x + bx, baseY + by + size * 0.47, z + bz);
       treeScale.set(size, size * (0.78 + (i % 3) * 0.13), size * 0.88);
-      treePiece(foliageGeo, foliageMat, color);
+      treePiece(foliageGeo, leaves, color);
+      treePiece(foliageFar, distantLeaves, color);
       treePos.set(x + bx * 1.38, baseY + by * .82 + size * .23, z + bz * 1.38);
       treeScale.set(size * .57, size * .49, size * .62);
-      treePiece(foliageGeo, foliageMat, color);
+      treePiece(foliageGeo, leaves, color);
     }
     treeQ.setFromAxisAngle(up, angle); treePos.set(x, h * 1.4 + crown * 0.32, z); treeScale.set(crown * 0.73, crown * 0.72, crown * 0.69);
-    treePiece(foliageGeo, foliageMat, color);
+    treePiece(foliageGeo, leaves, color);
+    treePiece(foliageFar, distantLeaves, color);
   };
   const wheelGeo = new THREE.CylinderGeometry(0.32, 0.32, 0.22, 8);
   const parkedCar = parkedCars();
@@ -398,7 +415,7 @@ export function buildWorld(): World {
         const doorTex = canvasTex(32, 16, (g) => { g.fillStyle = '#7a7a78'; g.fillRect(0, 0, 32, 16); g.fillStyle = pick(['#3a6a8a', '#8a3a2a', '#4a7a4a', '#8a7a3a', '#5a5a62']); g.fillRect(3, 2, 26, 14); g.strokeStyle = 'rgba(0,0,0,.4)'; g.beginPath(); g.moveTo(16, 2); g.lineTo(16, 16); g.stroke(); grain(g, 32, 16, 30, 0.2); }, [6, 1]);
         const wallM = lambert({ color: 0x7a7a78 }), doorM = lambert({ map: doorTex });
         const [x, z] = P(0, s * 9), [w, d] = S(22, 6);
-        const m = new THREE.Mesh(new THREE.BoxGeometry(w, 2.7, d), flip ? [doorM, doorM, roofFlat, roofFlat, wallM, wallM] : [wallM, wallM, roofFlat, roofFlat, doorM, doorM]);
+        const m = facadeShell(w, 2.7, d, flip ? [doorM, roofFlat, wallM] : [wallM, roofFlat, doorM]);
         m.position.set(x, 1.35, z);
         scene.add(m);
         houses.push({ box: solid(x, z, w, d), h: 2.7 });
@@ -452,6 +469,7 @@ export function buildWorld(): World {
       plantTree(-10.8, 1.38, 3.18, 1.66, crownColors[1], .63);
       plantTree(10.7, -1.64, 3.1, 1.54, crownColors[4], 1.4);
       patches.push(wearPatch('water', 2.9, .059, 3.6, 3.6, 2.7, .2));
+      for (const x of [-8, 8]) for (const z of [-8, 8]) patches.push(wearPatch('building', x + .22, .056, z + .24, 12.8, 12.8));
     }
     if (cx === SEASON_BLOCKS[1].x && cz === SEASON_BLOCKS[1].z) {
       patches.push(wearPatch('shadow', cx - 4, .06, -3.89, 4.45, 12.7));
@@ -462,14 +480,15 @@ export function buildWorld(): World {
     if ((bx + bz) % 2 === 0) patches.push(wearPatch('water', cx - 14.71, .037, cz + (bz % 3 - 1) * 8, 4.8, 1.55, Math.PI / 2));
     const group = new THREE.Group();
     group.add(...scene.children.slice(firstObject));
-    for (const [mat, pieces] of treePieces) consolidate(group, mat, pieces);
-    treePieces.clear();
+    consolidate(group, trunkMat, bark);
+    const near = consolidate(group, foliageMat, leaves), far = consolidate(group, foliageMat, distantLeaves);
+    if (far) far.visible = false;
     consolidate(group, concrete, detail);
     consolidate(group, railing, rails);
     consolidate(group, curb, curbs);
     consolidate(group, wear, patches);
     scene.add(group);
-    blocks.push({ x: cx, z: cz, group });
+    blocks.push({ x: cx, z: cz, group, crowns: [near, far] });
   }
 
   // Брошенные автобусы.
@@ -513,17 +532,19 @@ export function buildWorld(): World {
   const poleGeo = new THREE.CylinderGeometry(0.06, 0.08, 4.6, 6);
   const armGeo = new THREE.BoxGeometry(1.1, 0.08, 0.08);
   const headGeo = new THREE.BoxGeometry(0.35, 0.12, 0.25);
+  const poles = new Map<THREE.Group, THREE.BufferGeometry[]>();
   const addLamp = (x: number, z: number, dx: number, dz: number) => {
     if (Math.abs(z) < 3 && x > 20 && x < 25) return; // не загораживать вход в магазин
-    const pole = new THREE.Mesh(poleGeo, poleMat);
-    pole.position.set(x, 2.3, z);
-    const arm = new THREE.Mesh(armGeo, poleMat);
-    arm.position.set(x + dx * 0.5, 4.55, z + dz * 0.5);
-    if (dz) arm.rotation.y = Math.PI / 2;
+    const ix = THREE.MathUtils.clamp(Math.round((x - first) / CFG.pitch), 0, CFG.blocks - 1);
+    const iz = THREE.MathUtils.clamp(Math.round((z - first) / CFG.pitch), 0, CFG.blocks - 1);
+    const group = blocks[ix * CFG.blocks + iz].group;
+    const pieces = poles.get(group) ?? [];
+    pieces.push(poleGeo.clone().translate(x, 2.3, z), armGeo.clone().rotateY(dz ? Math.PI / 2 : 0).translate(x + dx * .5, 4.55, z + dz * .5));
+    poles.set(group, pieces);
     const head = new THREE.Mesh(headGeo, new THREE.MeshBasicMaterial({ color: 0xcfe2ff }));
     head.position.set(x + dx, 4.45, z + dz);
     if (dz) head.rotation.y = Math.PI / 2;
-    scene.add(pole, arm, head);
+    group.add(head);
     const k = r();
     lamps.push({ x, z, lx: x + dx, lz: z + dz, head, mode: k < 0.3 ? 'off' : k < 0.55 ? 'flicker' : 'on', phase: r() * 10 });
     solid(x, z, 0.24, 0.24);
@@ -536,6 +557,8 @@ export function buildWorld(): World {
       addLamp(c, lines[i] + side * 4.5, 0, -side);
     }
   }
+  poles.forEach((pieces, group) => consolidate(group, poleMat, pieces));
+  poleGeo.dispose(); armGeo.dispose();
   const wire: number[] = [];
   const span2 = (a: Lamp, b: Lamp) => { for (let k = 0; k < 6; k++) { const t0 = k / 6, t1 = (k + 1) / 6, sag = (t: number) => 4.6 - Math.sin(t * Math.PI) * 0.9; wire.push(a.x + (b.x - a.x) * t0, sag(t0), a.z + (b.z - a.z) * t0, a.x + (b.x - a.x) * t1, sag(t1), a.z + (b.z - a.z) * t1); } };
   for (let k = 0; k + 2 < lamps.length; k++) { const a = lamps[k], b = lamps[k + 2]; if (Math.hypot(a.x - b.x, a.z - b.z) < 40) span2(a, b); }
@@ -640,7 +663,16 @@ export function buildWorld(): World {
 
   const update = (t: number, cam: THREE.Vector3) => {
     const drawDistance = fog.far + 26;
-    for (const b of blocks) b.group.visible = (b.x - cam.x) ** 2 + (b.z - cam.z) ** 2 < drawDistance ** 2;
+    for (const b of blocks) {
+      const distance = (b.x - cam.x) ** 2 + (b.z - cam.z) ** 2;
+      b.group.visible = distance < drawDistance ** 2;
+      const [near, far] = b.crowns;
+      if (near && far && b.group.visible) {
+        const reach = (economy ? 31 : 52) + (near.visible ? 4 : 0);
+        near.visible = distance <= reach * reach;
+        far.visible = !near.visible;
+      }
+    }
     sun.target.position.set(Math.round(cam.x), 0, Math.round(cam.z));
     sun.position.copy(sun.target.position).addScaledVector(sunDir, 70);
     const night = day < 0.3;
@@ -667,5 +699,12 @@ export function buildWorld(): World {
     fenceTex.offset.set(Math.floor(t * 12) * 0.21, Math.floor(t * 12) * 0.17);
   };
 
-  return { scene, boxes, facades, footprints: houses.map(({ box }) => box), lamps, half, lootSites, nooks, lightWindow, setTime, setBounds, setBudget, setShadows: (on) => { sun.castShadow = on; }, update };
+  return { scene, boxes, facades, footprints: houses.map(({ box }) => box), lamps, half, lootSites, nooks, lightWindow, setTime, setBounds, setBudget, contactShadow, setShadows: (on) => { sun.castShadow = on; }, update };
+}
+
+function facadeShell(w: number, h: number, d: number, materials: THREE.Material[]) {
+  const geometry = new THREE.BoxGeometry(w, h, d);
+  geometry.clearGroups();
+  for (let side = 0; side < 3; side++) geometry.addGroup(side * 12, 12, side);
+  return new THREE.Mesh(geometry, materials);
 }

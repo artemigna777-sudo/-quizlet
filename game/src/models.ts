@@ -1,8 +1,8 @@
-/** Готовые модели (Poly Haven, CC0 — см. CREDITS.md): загрузка, кэш и материалы «под PS1». */
+/** Готовые модели (Poly Haven, CC0 — см. CREDITS.md): загрузка, кэш и облегчённые материалы. */
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { ps1 } from './gfx';
+import { filterSurface, lambert } from './gfx';
 
 export interface Proto { root: THREE.Group; size: THREE.Vector3 }
 const cache = new Map<string, Promise<Proto>>();
@@ -69,8 +69,8 @@ export function loadModel(id: string): Promise<Proto> {
         const src = mesh.material as THREE.MeshStandardMaterial;
         if (!materials.has(src)) {
           const map = src.map ?? null;
-          if (map) { map.magFilter = THREE.NearestFilter; map.minFilter = THREE.LinearMipmapLinearFilter; map.generateMipmaps = true; }
-          materials.set(src, ps1(new THREE.MeshLambertMaterial({ map, color: map ? 0xffffff : src.color, side: src.side, transparent: src.transparent, alphaTest: src.transparent ? 0.5 : src.alphaTest })));
+          if (map) filterSurface(map);
+          materials.set(src, lambert({ map, color: map ? 0xffffff : src.color, side: src.side, transparent: src.transparent, alphaTest: src.transparent ? 0.5 : src.alphaTest }));
         }
         mesh.material = materials.get(src)!;
       });

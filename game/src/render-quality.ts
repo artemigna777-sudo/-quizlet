@@ -8,7 +8,7 @@ export class RenderQuality {
   private stableWindows = 0;
 
   constructor(private mobile: boolean) {
-    this.heights = mobile ? [200, 236, 274, 314, 356] : [244, 300, 368, 420, 480];
+    this.heights = mobile ? [208, 248, 302, 352, 408] : [244, 320, 416, 500, 576];
     this.tier = mobile ? 2 : 4;
   }
 
