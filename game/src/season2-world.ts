@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Ballistics } from './ballistics';
 import type { Vec2 } from './config';
+import { buildRouteBus, BUS_DOOR, busContains, ROUTE_BUS } from './depot-bus';
 import { canvasTex, lambert } from './gfx';
 import type { Spot } from './homes';
 import type { Box } from './logic';
@@ -13,6 +14,7 @@ const TITLES: Record<SeasonSpot, string> = {
   receiver: 'Приёмник', splice: 'Монтажный стол', ticket: 'Билет № 12', office: 'Контора депо',
   ledger: 'Последний рейс', relay: 'Коммутатор', mic: 'Микрофон', handoff: 'Запасной выход', delivery: 'Возвращение во двор',
 };
+const FLOOR = .063;
 
 export async function buildSeasonWorld(scene: THREE.Scene, boxes: Box[], ballistics: Ballistics) {
   const modelIds = ['wooden_table_02', 'wooden_bookshelf_worn', 'metal_tool_chest', 'boombox', 'painted_wooden_chair_01', 'wooden_crate_02', 'wall_clock', 'vintage_day_bed', 'stationery_supplies', 'vintage_electric_kettle', 'bench_vice_01', 'cross_pein_hammer', 'handsaw_wood', 'clipboard', 'cassette_player', 'small_wooden_table_01'] as const;
@@ -48,6 +50,7 @@ export async function buildSeasonWorld(scene: THREE.Scene, boxes: Box[], ballist
   const glass = new THREE.MeshBasicMaterial({ color: 0x597584, transparent: true, opacity: .61, side: THREE.DoubleSide, depthWrite: false });
   const groups: { centre: Vec2; root: THREE.Group }[] = [];
   const shown: Partial<Record<SeasonSpot, THREE.Object3D>> = {};
+  const tops = new WeakMap<THREE.Object3D, number>();
   const workshopSpots: Spot[] = [];
   const footprints: Box[] = [];
   const gate = new THREE.Group();
@@ -61,6 +64,11 @@ export async function buildSeasonWorld(scene: THREE.Scene, boxes: Box[], ballist
     scene.add(root);
     groups.push({ centre, root });
     const batches = new Map<THREE.Material, THREE.BufferGeometry[]>();
+    const batch = (geo: THREE.BufferGeometry, mat: THREE.Material) => {
+      const list = batches.get(mat) ?? [];
+      list.push(geo);
+      batches.set(mat, list);
+    };
     const hit = (x: number, z: number, w: number, d: number, y: number, h: number): Box => {
       const b = { minX: centre.x + x - w / 2, maxX: centre.x + x + w / 2, minZ: centre.z + z - d / 2, maxZ: centre.z + z + d / 2, minY: y - h / 2, maxY: y + h / 2 };
       boxes.push(b);
@@ -70,14 +78,10 @@ export async function buildSeasonWorld(scene: THREE.Scene, boxes: Box[], ballist
       const geo = new THREE.BoxGeometry(w, h, d);
       geo.translate(x, y, z);
       if (layer) layer.add(new THREE.Mesh(geo, mat));
-      else {
-        const list = batches.get(mat) ?? [];
-        list.push(geo);
-        batches.set(mat, list);
-      }
+      else batch(geo, mat);
       if (solid) hit(x, z, w, d, y, h);
     };
-    const sign = (message: string, x: number, y: number, z: number, width: number, colour = '#37483e') => {
+    const sign = (message: string, x: number, y: number, z: number, width: number, colour = '#37483e', angle = 0) => {
       const texture = canvasTex(256, 48, (c) => {
         c.fillStyle = colour; c.fillRect(0, 0, 256, 48);
         c.strokeStyle = '#c7b58b'; c.strokeRect(3, 3, 250, 42);
@@ -86,14 +90,16 @@ export async function buildSeasonWorld(scene: THREE.Scene, boxes: Box[], ballist
       });
       const mesh = new THREE.Mesh(new THREE.PlaneGeometry(width, width * .1875), new THREE.MeshBasicMaterial({ map: texture }));
       mesh.position.set(x, y, z);
+      mesh.rotation.y = angle;
       root.add(mesh);
     };
-    const pane = (x: number, y: number, z: number, w: number, h: number, yaw = 0) => {
+    const pane = (x: number, y: number, z: number, w: number, h: number, yaw = 0, layer = root) => {
       const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), glass);
       mesh.position.set(x, y, z);
       mesh.rotation.y = yaw;
-      root.add(mesh);
+      layer.add(mesh);
       ballistics.register(mesh, true);
+      return mesh;
     };
     const room = (x: number, z: number, w: number, d: number, entry: number, material: THREE.Material, h = 3.1) => {
       const front = z + d / 2, a = x - w / 2, b = x + w / 2, gap = 1.8;
@@ -109,15 +115,16 @@ export async function buildSeasonWorld(scene: THREE.Scene, boxes: Box[], ballist
       for (const side of [-1, 1]) box(entry + side * .91, 1.18, front + .02, .1, 2.36, .29, iron);
       footprints.push({ minX: centre.x + a, maxX: centre.x + b, minZ: centre.z + z - d / 2, maxZ: centre.z + front });
     };
-    const prop = (id: typeof modelIds[number], x: number, z: number, y = 0, rot = 0, scale = 1) => {
+    const prop = (id: typeof modelIds[number], x: number, z: number, y = FLOOR, rot = 0, scale = 1) => {
       const source = models.get(id)!;
       const object = source.root.clone();
       object.position.set(x, y, z); object.rotation.y = rot; object.scale.setScalar(scale);
       root.add(object);
+      tops.set(object, y + source.size.y * scale);
       if (y < .12 && source.size.y * scale > .35) {
         const w = Math.abs(source.size.x * Math.cos(rot)) + Math.abs(source.size.z * Math.sin(rot));
         const d = Math.abs(source.size.x * Math.sin(rot)) + Math.abs(source.size.z * Math.cos(rot));
-        hit(x, z, w * scale, d * scale, source.size.y * scale / 2, source.size.y * scale);
+        hit(x, z, w * scale, d * scale, y + source.size.y * scale / 2, source.size.y * scale);
       }
       return object;
     };
@@ -129,10 +136,10 @@ export async function buildSeasonWorld(scene: THREE.Scene, boxes: Box[], ballist
       shown[id] = group;
       return group;
     };
-    const paper = (id: SeasonSpot, y: number, m: THREE.Material = cream) => {
+    const paper = (id: SeasonSpot, y: number, m: THREE.Material = cream, offsetZ = 0) => {
       const group = spotGroup(id);
-      box(0, y, 0, .31, .036, .25, m, false, group);
-      for (let i = 0; i < 3; i++) box(-.008, y + .02, -.067 + i * .044, .22, .008, .012, iron, false, group);
+      box(0, y + .006, offsetZ, .31, .012, .25, m, false, group);
+      for (let i = 0; i < 3; i++) box(-.008, y + .014, offsetZ - .067 + i * .044, .22, .004, .012, iron, false, group);
     };
     const finish = () => {
       for (const [mat, geometries] of batches) {
@@ -143,7 +150,7 @@ export async function buildSeasonWorld(scene: THREE.Scene, boxes: Box[], ballist
       }
     };
     box(0, .034, 0, 25.8, .045, 25.8, asphalt);
-    return { root, box, room, prop, sign, pane, paper, spotGroup, hit, finish };
+    return { root, box, room, prop, sign, pane, paper, spotGroup, hit, finish, batch, top: (o: THREE.Object3D) => tops.get(o)! };
   };
 
   {
@@ -160,39 +167,44 @@ export async function buildSeasonWorld(scene: THREE.Scene, boxes: Box[], ballist
     }
     w.box(0, 1.42, -6.15, .18, 2.84, 5.25, green, true);
     w.box(0, 1.42, .29, .18, 2.84, 4.3, green, true);
-    w.sign('ПОДСОБКА', .55, 2.24, -1.73, 1.40);
-    w.prop('wooden_table_02', -6.1, -3.1);
-    w.prop('stationery_supplies', -6.39, -3.29, .80, .4);
-    w.paper('order', .88);
-    w.prop('wooden_table_02', -3.15, -6.35);
+    w.sign('ПОДСОБКА', .095, 2.09, -.58, 1.40, '#37483e', Math.PI / 2);
+    const counter = w.prop('wooden_table_02', -6.1, -3.1);
+    w.prop('stationery_supplies', -6.39, -3.22, w.top(counter), .4, .8);
+    w.paper('order', w.top(counter));
+    const batteryTable = w.prop('wooden_table_02', -3.15, -6.35);
+    const batteryTop = w.top(batteryTable);
     const battery = w.spotGroup('battery');
-    w.box(0, .94, 0, .52, .3, .29, iron, false, battery);
-    w.box(0, 1.115, 0, .42, .05, .21, cloth, false, battery);
-    for (const x of [-.16, .16]) w.box(x, 1.15, 0, .072, .065, .08, glow, false, battery);
-    w.prop('wooden_table_02', -4.63, -7.1);
-    shown.receiver = w.prop('boombox', -4.63, -7.1, .82);
+    w.box(0, batteryTop + .15, 0, .52, .30, .29, iron, false, battery);
+    w.box(0, batteryTop + .324, 0, .42, .05, .21, cloth, false, battery);
+    for (const x of [-.16, .16]) w.box(x, batteryTop + .371, 0, .072, .065, .08, glow, false, battery);
+    const radioTable = w.prop('wooden_table_02', -4.63, -7.1);
+    shown.receiver = w.prop('boombox', -4.63, -7.1, w.top(radioTable));
     w.root.add(radio, lamp);
-    w.box(-4.65, 1.04, -6.948, .21, .038, .031, blueGlow, false, radio);
+    const radioSize = models.get('boombox')!.size;
+    w.box(-4.65, w.top(radioTable) + radioSize.y * .64, -7.10 + radioSize.z * .5, .18, .028, .013, blueGlow, false, radio);
     w.prop('metal_tool_chest', -6.25, -6.35);
     w.prop('painted_wooden_chair_01', -4.65, -.9, 0, Math.PI / 2);
     w.prop('wooden_bookshelf_worn', 6.6, -6.25, 0, -Math.PI / 2);
-    w.paper('cabinet', .94);
+    w.box(5.85, .892, -5.90, .58, .075, .54, cream, true);
+    for (const side of [-1, 1]) w.box(5.85 + side * .21, .46, -5.90, .058, .80, .39, iron);
+    w.paper('cabinet', .932);
     w.prop('vintage_day_bed', 6.8, -1.55, 0, Math.PI / 2);
-    w.prop('vintage_electric_kettle', 4.8, -5.9, .75);
-    w.prop('wooden_table_02', 4.8, -6.03);
-    w.prop('wooden_table_02', 4.75, -3.3);
-    w.prop('bench_vice_01', 5.12, -3.09, .83, .2, .71);
-    w.prop('cross_pein_hammer', 4.45, -3.52, .84, Math.PI / 4, .77);
+    const sideTable = w.prop('wooden_table_02', 4.8, -6.03);
+    w.prop('vintage_electric_kettle', 5.02, -5.94, w.top(sideTable), -.15, .74);
+    const bench = w.prop('wooden_table_02', 4.75, -3.3);
+    w.prop('bench_vice_01', 5.12, -3.15, w.top(bench), .2, .71);
+    w.prop('cross_pein_hammer', 4.45, -3.47, w.top(bench), Math.PI / 4, .77);
     w.prop('painted_wooden_chair_01', 4.75, -4.56, 0, .3);
-    w.prop('wooden_crate_02', 2.5, -6.8, 0, .2);
-    w.prop('wooden_crate_02', 3.0, -6.82, .43, -.12, .73);
-    w.prop('small_wooden_table_01', 3.06, .65);
-    const recorderHeight = models.get('small_wooden_table_01')!.size.y;
+    const crate = w.prop('wooden_crate_02', 2.66, -6.82, FLOOR, .2);
+    w.prop('wooden_crate_02', 2.67, -6.81, w.top(crate), -.12, .73);
+    const recorderHeight = w.top(w.prop('small_wooden_table_01', 3.06, .65));
     shown.splice = w.prop('cassette_player', 3.06, .65, recorderHeight, Math.PI, .82);
-    for (let i = 0; i < 3; i++) w.box(2.80 + .17 * i, recorderHeight + .018, .91, .15, .008, .033, yellow);
-    const recorder = w.prop('boombox', 6.38, -6.18, .99, 0, .64);
-    w.prop('clipboard', 4.63, -6.25, .84, .31, .86);
-    w.prop('handsaw_wood', -6.84, -3.11, .84, -.63, .66);
+    for (let i = 0; i < 3; i++) w.box(2.80 + .17 * i, recorderHeight + .004, .84, .15, .008, .033, yellow);
+    w.box(6.32, .88, -7.58, 1.32, .075, .49, cream, true);
+    for (const x of [5.77, 6.85]) w.box(x, .454, -7.58, .058, .779, .36, iron);
+    const recorder = w.prop('boombox', 6.38, -7.58, .918, 0, .64);
+    w.prop('clipboard', 4.63, -6.20, w.top(sideTable), .31, .86);
+    w.prop('handsaw_wood', -6.42, -2.98, w.top(counter), -.63, .58);
     w.sign('РЕМОНТ · ПРИЁМКА', -5.48, 2.05, -8.92, 3.25, '#555246');
     w.sign('ПРОВЕРКА СИГНАЛА', 3.1, 2.04, -8.92, 2.95, '#434e45');
     w.box(-7.57, 1.71, -.85, .10, 1.05, 2.24, cream);
@@ -200,21 +212,19 @@ export async function buildSeasonWorld(scene: THREE.Scene, boxes: Box[], ballist
       w.box(-7.51, 1.78 + (i % 3) * .145, -1.87 + .196 * i, .081, .07, .025, iron);
       if (i % 3) w.box(-7.46, 1.61 + (i % 3) * .139, -1.87 + .196 * i, .027, .325, i % 2 ? .043 : .094, i % 2 ? iron : cloth);
     }
-    for (const x of [3.88, 4.08, 4.28]) {
-      w.box(x, .855, -3.33, .13, .052, .21, iron);
-      w.box(x, .887, -3.32, .075, .029, .10, blue);
+    for (const x of [4.14, 4.32, 4.5]) {
+      w.box(x, w.top(bench) + .026, -3.28, .13, .052, .21, iron);
+      w.box(x, w.top(bench) + .063, -3.28, .075, .029, .10, blue);
     }
-    for (const [x, z] of [[.52, -5.66], [1.78, -5.65], [2.78, -5.58]]) {
-      w.box(x, .06, z, .93, .023, .03, rubber);
-    }
-    w.box(.61, .71, -5.65, .045, 1.18, .044, rubber);
-    w.box(2.77, 1.50, -5.59, .31, .43, .089, iron);
+    w.box(.102, 1.47, -5.65, .047, 2.80, .043, rubber);
+    w.box(.154, 1.50, -5.65, .142, .43, .31, iron);
     workshopSpots.push(
       { id: 'workshop:bench', kind: 'bench', room: 'A', at: { x: WORKSHOP.x + 4.75, z: WORKSHOP.z - 3.3 }, title: 'Верстак радиомастера', text: '', mesh: null },
-      { id: 'workshop:tape', kind: 'note', room: 'A', at: { x: WORKSHOP.x + 6.38, z: WORKSHOP.z - 6.18 }, title: 'Контрольная запись', text: 'На корпусе надпись «Не перематывать». После щелчка — знакомый голос. «Диспетчерская. Назовите, пожалуйста, ваш адрес. Я уже знаю вашу улицу».\n\nДата на плёнке на день раньше приёмного талона.', mesh: recorder },
-      { id: 'workshop:log', kind: 'note', room: 'A', at: { x: WORKSHOP.x + 4.63, z: WORKSHOP.z - 6.25 }, title: 'Журнал ремонта', text: 'Заказ 2619. Проверка канала 12,6. Первая запись сделана при отключённом микрофоне. Слышно, как ставят на стол чашку. Чашку мастер нашёл там только утром.', mesh: null },
+      { id: 'workshop:tape', kind: 'note', room: 'A', at: { x: WORKSHOP.x + 6.38, z: WORKSHOP.z - 7.58 }, title: 'Контрольная запись', text: 'На корпусе надпись «Не перематывать». После щелчка — знакомый голос. «Диспетчерская. Назовите, пожалуйста, ваш адрес. Я уже знаю вашу улицу».\n\nДата на плёнке на день раньше приёмного талона.', mesh: recorder },
+      { id: 'workshop:log', kind: 'note', room: 'A', at: { x: WORKSHOP.x + 4.63, z: WORKSHOP.z - 6.20 }, title: 'Журнал ремонта', text: 'Заказ 2619. Проверка канала 12,6. Первая запись сделана при отключённом микрофоне. Слышно, как ставят на стол чашку. Чашку мастер нашёл там только утром.', mesh: null },
     );
     w.box(3.9, 2.83, -5.6, .80, .18, .60, iron);
+    w.box(3.90, 2.959, -5.60, .60, .086, .12, iron);
     w.box(3.9, 2.727, -5.6, .69, .055, .48, glow, false, lamp);
     bulb.position.set(4.9, 2.55, -5.35);
     lamp.add(bulb);
@@ -222,6 +232,7 @@ export async function buildSeasonWorld(scene: THREE.Scene, boxes: Box[], ballist
   }
 
   let lockedGate: Box;
+  let bus: ReturnType<typeof buildRouteBus>;
   {
     const d = lay(DEPOT);
     d.room(5.7, -6.5, 7.8, 6.7, 5.75, blue);
@@ -231,11 +242,11 @@ export async function buildSeasonWorld(scene: THREE.Scene, boxes: Box[], ballist
     d.box(5.75, 2.04, -3.12, 1.82, .10, .14, iron, false, gate);
     d.box(5.75, .42, -3.12, 1.82, .10, .14, iron, false, gate);
     for (let x = 4.94; x < 6.62; x += .21) d.box(x, 1.22, -3.12, .075, 2.3, .13, iron, false, gate);
-    d.prop('wooden_table_02', 5.75, -6.09);
-    d.paper('office', .86);
+    const desk = d.prop('wooden_table_02', 5.75, -6.09);
+    d.paper('office', d.top(desk));
     d.prop('wooden_bookshelf_worn', 8.48, -7.7, 0, -Math.PI / 2);
     d.prop('painted_wooden_chair_01', 5.45, -7.67);
-    d.prop('wall_clock', 5.75, 1.94, -9.67);
+    d.prop('wall_clock', 5.75, -9.745 + models.get('wall_clock')!.size.z * .5, 1.94);
     d.prop('wooden_crate_02', .75, 4.2);
     d.prop('wooden_crate_02', 2.12, 3.95);
     d.sign('ДЕПО · МАРШРУТ 12', -4.5, 2.64, 11.1, 4.8, '#4c4b3c');
@@ -244,40 +255,13 @@ export async function buildSeasonWorld(scene: THREE.Scene, boxes: Box[], ballist
       d.box(x, .76, 10.95, w, 1.45, .17, corrugated, true);
       d.box(x, 1.51, 10.95, w, .09, .19, iron);
     }
-    // Автобус с открытыми задними дверями и свободным проходом между сиденьями.
-    const busX = -4, busZ = -3.9, busW = 3, busL = 9.2;
-    d.box(busX, .055, busZ, busW, .15, busL, rubber);
-    d.box(busX, 2.67, busZ, busW + .11, .18, busL + .22, yellow);
-    d.box(busX, .83, busZ - busL / 2, busW, 1.51, .14, yellow, true);
-    d.box(busX, 2.492, busZ - busL / 2, busW, .16, .14, yellow);
-    for (const side of [-1, 1]) d.box(busX + side * 1.36, 2, busZ - busL / 2, .28, .82, .14, yellow);
-    d.pane(busX, 1.997, busZ - busL / 2 - .012, 2.44, .82);
-    for (const side of [-1, 1]) {
-      const x = busX + side * busW / 2;
-      d.box(x, .75, busZ, .14, 1.36, busL, yellow, true);
-      d.box(x, 1.74, busZ, .11, .10, busL, cloth);
-      d.box(x, 1.88, busZ, .12, .19, busL, yellow);
-      d.box(x, 2.55, busZ, .12, .15, busL, yellow);
-      const paneSpan = busL / 8;
-      for (let i = 0; i <= 8; i++) {
-        const z = busZ - busL / 2 + i * paneSpan;
-        d.box(x, 2.22, z, .125, .6, .11, yellow);
-        if (i < 8) d.pane(x, 2.22, z + paneSpan / 2, paneSpan - .105, .51, Math.PI / 2);
-      }
-      for (let z = busZ - 3.7; z < busZ + 3.5; z += 1.11) {
-        d.box(busX + side * .99, .53, z, .76, .13, .52, blue, true);
-        d.box(busX + side * .99, .75, z - .23, .76, .53, .11, blue);
-      }
-      for (const z of [busZ - 2.8, busZ + 2.8]) d.box(x + side * .065, .39, z, .25, .7, .76, rubber);
-    }
-    d.box(busX, 2.33, busZ + busL / 2, busW, .48, .17, yellow);
-    d.sign('12', busX, 2.33, busZ + busL / 2 + .09, .96);
-    d.box(busX - .81, .625, -2.783, .46, .05, .26, cloth);
-    d.box(busX - .58, .514, -2.685, .09, .24, .09, cloth);
-    d.paper('ticket', .17, cream);
-    d.box(busX + .15, .16, -2.82, .22, .018, .11, yellow);
-    d.box(busX - .49, .153, -2.81, .19, .025, .105, knit);
-    d.box(busX - .53, .153, -2.75, .061, .025, .036, blue);
+    bus = buildRouteBus(d, boxes, (mesh) => ballistics.movePane(mesh));
+    d.paper('ticket', ROUTE_BUS.floor + .008);
+    d.box(-3.82, ROUTE_BUS.floor + .012, -2.82, .22, .018, .11, yellow);
+    d.box(-4.49, ROUTE_BUS.floor + .014, -2.81, .19, .025, .105, knit);
+    d.box(-4.53, ROUTE_BUS.floor + .014, -2.75, .061, .025, .036, blue);
+    d.box(-4.99, .644, -2.97, .41, .043, .24, cloth);
+    d.box(-4.77, .58, -2.92, .057, .125, .09, cloth);
     d.finish();
   }
 
@@ -291,47 +275,48 @@ export async function buildSeasonWorld(scene: THREE.Scene, boxes: Box[], ballist
     dispatchLock = s.hit(0, 3.55, 1.8, .21, 1.17, 2.34);
     s.box(0, 1.17, 3.55, 1.76, 2.34, .18, blue, false, dispatchDoor);
     s.box(.62, 1.02, 3.66, .20, .08, .08, iron, false, dispatchDoor);
-    s.prop('wooden_table_02', -2.6, -.6);
-    s.paper('ledger', .93);
+    const ledgerTable = s.prop('wooden_table_02', -2.6, -.6);
+    s.paper('ledger', s.top(ledgerTable));
     s.prop('painted_wooden_chair_01', -2.31, -2.16, 0, Math.PI);
     s.prop('wooden_bookshelf_worn', -6.75, -4.5, 0, Math.PI / 2);
     s.prop('wooden_bookshelf_worn', -6.75, -6.1, 0, Math.PI / 2);
     s.prop('metal_tool_chest', 3.65, -7.22);
     const relay = s.spotGroup('relay');
-    s.box(0, 1, 0, 1, .55, .40, iron, false, relay);
+    s.box(0, 1.055, 0, 1, .49, .40, iron, false, relay);
     for (const side of [-1, 0, 1]) {
       s.box(side * .3, 1.20, .226, .085, .08, .065, side === 0 ? blueGlow : glow, false, relay);
       s.box(side * .3, 1.01, .231, .115, .071, .059, blue, false, relay);
     }
     s.box(2.90, .405, -5.85, 1.05, .81, .72, blue, true);
-    s.prop('wooden_table_02', 4.6, .30);
+    const micTop = s.top(s.prop('wooden_table_02', 4.6, .30));
     const mic = s.spotGroup('mic');
-    s.box(0, .873, 0, .23, .06, .20, iron, false, mic);
-    s.box(0, 1.03, 0, .043, .31, .043, iron, false, mic);
-    s.box(0, 1.19, -.05, .105, .105, .19, rubber, false, mic);
-    s.box(0, .917, .041, .045, .030, .035, glow, false, mic);
+    s.box(0, micTop + .03, 0, .23, .06, .20, iron, false, mic);
+    s.box(0, micTop + .206, 0, .043, .31, .043, iron, false, mic);
+    s.box(0, micTop + .366, -.05, .105, .105, .19, rubber, false, mic);
+    s.box(0, micTop + .065, .041, .045, .030, .035, glow, false, mic);
     s.root.add(broadcast);
     s.box(-1.3, 4.84, -6.4, .14, 3.28, .14, iron);
     s.box(-1.3, 5.75, -6.4, 2.5, .09, .095, iron);
     s.box(-1.3, 6.42, -6.4, .22, .17, .23, glow, false, broadcast);
-    s.sign('ЛИНИЯ РЕЙСОВ', 4.6, 1.92, -2.28, 2.4);
+    s.sign('ЛИНИЯ РЕЙСОВ', 4.6, 1.92, -8.333, 2.4);
     s.room(7.55, 8.22, 4.6, 3.1, 7.55, green, 2.58);
     s.sign('ЗАПАСНОЙ ВЫХОД', 7.55, 2.32, 9.89, 2.4);
     s.box(7.55, .46, 7.43, 2.15, .12, .39, cream, true);
     for (const x of [6.65, 8.44]) s.box(x, .24, 7.43, .1, .4, .32, iron);
-    s.box(8.64, 1.63, 6.85, .33, 1.04, .21, cloth);
+    s.box(8.64, 2.169, 6.79, .49, .05, .136, iron);
+    s.box(8.64, 1.647, 6.85, .33, 1.04, .21, cloth);
     s.box(8.64, 2.28, 6.88, .52, .075, .19, glow, false, broadcast);
     s.box(7.18, .54, 7.40, .19, .025, .105, knit);
     s.box(7.16, .54, 7.34, .06, .025, .036, blue);
-    s.paper('handoff', .51);
+    s.paper('handoff', .52, cream, -.79);
     s.finish();
   }
 
   const spots = (Object.keys(SEASON_POINTS) as SeasonSpot[]).map<Spot>((id) => ({
     id, kind: 'season', room: 'A', at: SEASON_POINTS[id], title: TITLES[id], text: '', mesh: shown[id] ?? null,
-  })).concat(workshopSpots);
+  })).concat(workshopSpots, [{ id: 'depot:side-door', kind: 'bus-door', room: 'A', at: BUS_DOOR, title: 'Аварийный рычаг', text: '', mesh: null, elevation: ROUTE_BUS.floor }]);
   const inside = (p: Vec2) => footprints.some((b) => p.x > b.minX && p.x < b.maxX && p.z > b.minZ && p.z < b.maxZ)
-    || (p.x > DEPOT.x - 5.5 && p.x < DEPOT.x - 2.5 && p.z > -8.5 && p.z < .7);
+    || busContains(p);
   const barrier = (model: THREE.Group, box: Box, closed: boolean) => {
     model.visible = closed;
     const index = boxes.indexOf(box);
@@ -350,5 +335,5 @@ export async function buildSeasonWorld(scene: THREE.Scene, boxes: Box[], ballist
     for (const { centre, root } of groups) root.visible = Math.hypot(centre.x - viewer.x, centre.z - viewer.z) < (high ? 133 : 84);
     if (lamp.visible) bulb.visible = Math.hypot(WORKSHOP.x - viewer.x, WORKSHOP.z - viewer.z) < 17;
   };
-  return { spots, footprints, inside, setProgress, update };
+  return { spots, footprints, inside, setProgress, update, bus };
 }

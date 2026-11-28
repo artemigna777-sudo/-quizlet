@@ -7,6 +7,32 @@ export interface Proto { root: THREE.Group; size: THREE.Vector3 }
 const cache = new Map<string, Promise<Proto>>();
 const loader = new GLTFLoader();
 
+/** Ставит модель на опору после поворота или масштабирования. */
+export function restOn(object: THREE.Object3D, y: number) {
+  object.position.y += y - new THREE.Box3().setFromObject(object).min.y;
+}
+
+/** Верхние грани полок в точке модели. Вызывать при расстановке, а не в игровом цикле. */
+export function shelfSurfaces(object: THREE.Object3D, x = 0, z = 0): number[] {
+  object.updateWorldMatrix(true, true);
+  const top = new THREE.Box3().setFromObject(object).max.y;
+  const hits = new THREE.Raycaster(new THREE.Vector3(x, top + 1, z), new THREE.Vector3(0, -1, 0)).intersectObject(object);
+  const levels: number[] = [];
+  const up = new THREE.Vector3(), normalMatrix = new THREE.Matrix3();
+  for (const hit of hits) {
+    if (!hit.face) continue;
+    up.copy(hit.face.normal).applyNormalMatrix(normalMatrix.getNormalMatrix(hit.object.matrixWorld));
+    if (up.y < .7 || levels.some((y) => Math.abs(y - hit.point.y) < .025)) continue;
+    levels.push(hit.point.y);
+  }
+  return levels;
+}
+
+export function supportAt(object: THREE.Object3D, x: number, z: number, near: number, fallback: number): number {
+  const levels = shelfSurfaces(object, x, z).filter((y) => Math.abs(y - near) <= .44);
+  return levels.reduce((best, y) => Math.abs(y - near) < Math.abs(best - near) ? y : best, levels[0] ?? fallback);
+}
+
 export function loadModel(id: string): Promise<Proto> {
   let p = cache.get(id);
   if (!p) {

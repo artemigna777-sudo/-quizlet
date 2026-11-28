@@ -4,8 +4,9 @@ import { buildApartments, APARTMENTS, ENTRANCE, TAPE_DECK, TAPE_DOOR, type Apart
 import { Sound } from './audio';
 import { Ballistics } from './ballistics';
 import { Cine, type Shot } from './cine';
-import { Arms, Enemies, WEAPON } from './combat';
+import { Arms, Enemies, WEAPON, type Noise } from './combat';
 import { CFG, type Vec2 } from './config';
+import { ROUTE_BUS, busContains, busHeight } from './depot-bus';
 import { Dog } from './dog';
 import { canvasTex } from './gfx';
 import { HeroBody } from './hero';
@@ -13,7 +14,7 @@ import { buildHomes, type Spot } from './homes';
 import { HOUSE12, HOUSE12_ID, TAPE_LINE, house12Objective, house12SpotVisible, readHouse12Progress } from './house12';
 import { Input } from './input';
 import { Instruments } from './instruments';
-import { clearWalk, stepErasure } from './logic';
+import { clearWalk, resolveCircle, stepErasure } from './logic';
 import { animateMemories, buildMemories, type Memory } from './memories';
 import { drawNotebook } from './notebook';
 import { buildPlaces } from './places';
@@ -25,7 +26,7 @@ import { buildSeasonWorld } from './season2-world';
 import { advanceSeason, canUseSeasonSpot, readSeasonProgress, WORKSHOP, WORKSHOP_ENTRY, DEPOT, DEPOT_ENTRY, DISPATCH, DISPATCH_ENTRY, seasonCheckpoint, seasonObjective, seasonTarget, SPOT_ACTION, SEASON_POINTS, type PowerRoute, type SeasonDecision, type SeasonEvent, type SeasonProgress, type SeasonSpot } from './season2';
 import { KNOCK_PATTERN } from './signal';
 import { HOMES, canReveal, canTake, homeOf, itemOf, memId, revealed, yardGoal, type YardState } from './story';
-import { SURV, advanceClock, clockText, daylight, drink, eat, grayOf, hurt, isNight, stepVitals, type Vitals } from './survival';
+import { Effort, SURV, advanceClock, clockText, daylight, drink, eat, grayOf, hurt, isNight, stepVitals, type Vitals } from './survival';
 import { VOICE_DUR } from './voicedur';
 import { AREA, buildWorld, inArea } from './world';
 
@@ -109,6 +110,8 @@ async function boot() {
     buildApartments(world.scene, world.boxes, ballistics),
     buildSeasonWorld(world.scene, world.boxes, ballistics),
   ]);
+  const floorHeight = (p: Vec2, last: number) => busHeight(p) || apartments.height(p, last);
+  const effort = new Effort();
   apartments.setProgress(st.chapter2);
   seasonWorld.setProgress(st.season);
   const places = await buildPlaces(world.scene, world.boxes, world.lootSites, ballistics);
@@ -180,6 +183,9 @@ async function boot() {
   let hungerTold = 0;
   let growlT = 0;
   let loudT = 0;
+  let noise: Noise | null = null;
+  let recoveryT = 0;
+  let dispatchWatch = false;
   let depotScared = false;
   let depotCue = 0;
   let fearShot: { enemy: ReturnType<Enemies['startle']>; from: Vec2; to: Vec2; time: number; light: THREE.PointLight } | null = null;
@@ -265,8 +271,8 @@ async function boot() {
     if (m === 'play') input.lock(); else if (m !== 'peek' && m !== 'cine' && m !== 'climb' && m !== 'scare') document.exitPointerLock?.();
   };
   $('help').textContent = input.touch
-    ? 'Слева — идти, справа — смотреть. Держи телефон горизонтально.'
-    : 'WASD — идти, мышь — смотреть, Shift — бежать, M — блокнот, F — фонарик, Q — ладонь, E — действие, ЛКМ или пробел — удар, X — сменить оружие, 1 — поесть, 2 — попить, Esc — пауза.';
+    ? 'Слева — идти, дальше от центра — бежать. Справа — смотреть. Кнопка «Тихо» — присесть.'
+    : 'WASD — идти, мышь — смотреть, Shift — бежать, C — присесть, M — блокнот, F — фонарик, Q — ладонь, E — действие, ЛКМ или пробел — удар, X — сменить оружие, 1 — поесть, 2 — попить, Esc — пауза.';
   const standalone = matchMedia('(display-mode: fullscreen), (display-mode: standalone)').matches || (navigator as unknown as { standalone?: boolean }).standalone === true;
   if (input.touch && !standalone && /iPhone|iPad|iPod/.test(navigator.userAgent)) $('ios').style.display = 'block';
   $('reset').style.display = replaying || found.length || st.taken.length || st.loot.length ? 'block' : 'none';
@@ -310,16 +316,23 @@ async function boot() {
   };
   $('again').onclick = () => {
     player.pos = { ...checkpoint };
-    player.floor = 0;
-    dog.floor = 0;
-    dog.place(checkpoint);
+    player.floor = floorHeight(checkpoint, 0);
+    player.quiet = false;
+    dog.floor = player.floor;
+    dog.place(checkpoint, world.boxes);
     pressure = 0;
+    recoveryT = 0;
+    effort.reset();
+    loudT = depotCue = 0;
+    depotScared = dispatchWatch = false;
+    sound.quietRoom(false);
     enemies.clear();
     if (siege) siege.left = SIEGE;
     commit({ vit: { hp: siege ? 80 : 60, food: Math.max(st.vit.food, 35), water: Math.max(st.vit.water, 35) } });
     setMode('play');
   };
   $('bLight').onclick = () => input.press('KeyF');
+  $('bQuiet').onclick = () => input.press('KeyC');
   $('bAct').onclick = () => input.press('KeyE');
   let mapDistrict = false;
   const yardHomes = HOMES.map((home) => {
@@ -549,6 +562,7 @@ async function boot() {
     porchBoots.visible = next.step === 'complete';
     addressList.visible = next.decision === 'addresses';
     checkpoint = seasonCheckpoint(next);
+    if (event === 'rendezvous') { st.tod = .807; st.nightSeen = true; }
     commit({ season: next });
     return true;
   }
@@ -615,7 +629,7 @@ async function boot() {
       case 'ticket':
         if (changeSeason('ticket')) {
           sound.pickup();
-          card('Билет № 12', 'Рядом с шарфом Лиды два билета. На втором корявая «К» смотрит в другую сторону. Тузик достал из-под сиденья детскую варежку. Тут в кабине кто-то дважды стукнул. Тузик застыл и смотрит в проход.', 'note');
+          card('Билет № 12', 'Рядом с шарфом Лиды два билета. На втором корявая «К» смотрит в другую сторону. Тузик достал из-под сиденья варежку. В кабине дважды стукнули. Тузик застыл. Возле боковых дверей красный аварийный рычаг.', 'note');
         } else {
           card('Билет № 12', 'Билет на двоих проездом через дом № 12. В графе «багаж» водитель пририсовал собачью лапу.', 'note');
         }
@@ -658,7 +672,7 @@ async function boot() {
             on: () => sound.knock([.40, .63, 1.27], true) },
           { dur: 5.4, from: [p.x - .09, 1.37, p.z + 1.17], to: [p.x + .21, 1.35, p.z + .95], look: [p.x - .35, .62, p.z - .58],
             text: 'Лида по рации: «Костя нашёлся. Он спрашивает, выйдет ли Тузик к нему утром. Скажи ему, что выйдет».', voice: 's2_home' },
-        ], () => card('Защёлка открылась', shared ? 'Лида ждёт у дальнего двора. Два человека уже пошли на названные адреса. Зоя оставила свет на крыльце, чтобы они нашли дорогу.' : 'Лида увела Костю через запасной выход. Список остался в твоём блокноте. В доме Зои ещё горит свет.', 'memory'));
+        ], () => card('Защёлка открылась', shared ? 'Лида ждёт у дальнего двора. Двое уже пошли на названные адреса. На улице стемнело. У перекрёстка ходят копии. Зоя оставила свет на крыльце.' : 'Лида увела Костю через запасной выход. Список остался в блокноте. На улице стемнело. У перекрёстка ходят копии. В доме Зои ещё горит свет.', 'memory'));
         break;
       }
       case 'delivery':
@@ -675,7 +689,7 @@ async function boot() {
       return false;
     }
     const p = player.pos;
-    const nearTicket = Math.abs(p.x - (DEPOT.x - 4)) < 1.18 && p.z > -6.2 && p.z < -.05;
+    const nearTicket = busContains(p) && p.z > -6.2 && p.z < .38;
     if (player.floor > .4 || !nearTicket) {
       if (depotCue) { depotCue = 0; sound.quietRoom(false); }
       return false;
@@ -686,7 +700,7 @@ async function boot() {
     }
     depotCue += dt;
     if (depotCue < 1.48) return false;
-    const front = { x: DEPOT.x - 4, z: Math.max(-7.77, p.z - 3.3) };
+    const front = { x: ROUTE_BUS.x, z: Math.max(-7.37, p.z - 3.3) };
     const distance = Math.hypot(p.x - front.x, p.z - front.z);
     const looking = ((front.x - p.x) * fwd.x + (front.z - p.z) * fwd.z) / Math.max(.01, distance) > .58;
     if (distance < 1.45 || !clearWalk(p, front, .12, world.boxes)) return false;
@@ -694,12 +708,13 @@ async function boot() {
     depotScared = true;
     depotCue = 0;
     const enemy = enemies.startle(front);
+    enemy.mesh.position.y = busHeight(front);
     sound.scareImpact();
     if (!looking) { sound.quietRoom(false); return false; }
     const distanceAfter = Math.max(1.48, distance - 1.45);
     const end = { x: p.x + (front.x - p.x) * distanceAfter / distance, z: p.z + (front.z - p.z) * distanceAfter / distance };
     const light = new THREE.PointLight(0xe0c6a5, 9, 4.1);
-    light.position.set(p.x + .25, 1.81, p.z - .47);
+    light.position.set(p.x + .25, player.floor + 1.81, p.z - .47);
     world.scene.add(light);
     enemy.mesh.rotation.y = Math.atan2(p.x - front.x, p.z - front.z);
     enemy.actor.play('scream', { speed: 2.25, fade: 0 });
@@ -715,7 +730,7 @@ async function boot() {
     fearShot.time += dt;
     const k = Math.min(1, fearShot.time / .22), drift = 1 - (1 - k) ** 3;
     enemy.pos = { x: THREE.MathUtils.lerp(from.x, to.x, drift), z: THREE.MathUtils.lerp(from.z, to.z, drift) };
-    enemy.mesh.position.set(enemy.pos.x, 0, enemy.pos.z);
+    enemy.mesh.position.set(enemy.pos.x, busHeight(enemy.pos), enemy.pos.z);
     enemy.actor.update(dt);
     const head = enemy.mesh.getObjectByName('mixamorigHead');
     if (head) head.getWorldPosition(stingerFace);
@@ -744,6 +759,7 @@ async function boot() {
       const workshopSpot = s.id.startsWith('workshop:');
       if (house12Spot && (!st.free || !house12SpotVisible(s.id, st.chapter2))) continue;
       if (workshopSpot && !seasonActive()) continue;
+      if (s.kind === 'bus-door' && (!st.free || seasonWorld.bus.open || !busContains(player.pos))) continue;
       const seasonSpot = s.kind === 'season';
       if (seasonSpot && (!seasonActive() || !canUseSeasonSpot(st.season, s.id as SeasonSpot))) continue;
       if (s.home && s.room === 'B' && !revealed(st, s.home)) continue;
@@ -776,6 +792,7 @@ async function boot() {
   };
   const VERB: Record<string, string> = { bowl: 'поставить миску у порога', key: 'открыть ключом', bino: 'посмотреть в глазок через бинокль', metro: 'завести метроном' };
   const spotLabel = (s: Spot): string => {
+    if (s.kind === 'bus-door') return 'потянуть аварийный рычаг';
     if (s.kind === 'season') return s.id === 'delivery' && st.season.step === 'complete' ? 'прочитать запись о втором сезоне' : SPOT_ACTION[s.id as SeasonSpot];
     if (s.kind === 'note') return `${s.photo ? 'посмотреть' : 'прочитать'}: ${s.title.toLowerCase()}`;
     if (s.kind === 'tape') return 'взять кассету';
@@ -799,6 +816,14 @@ async function boot() {
   };
   const useSpot = (s: Spot) => {
     if (s.kind === 'season') { useSeason(s.id as SeasonSpot); return; }
+    if (s.kind === 'bus-door') {
+      seasonWorld.bus.unlock();
+      sound.thud();
+      noise = { at: { ...player.pos }, radius: 12 };
+      loudT = 1.5;
+      toast('Боковые двери открылись.', 2.5);
+      return;
+    }
     if (s.id === 'workshop:tape') {
       sound.cassette();
       card(s.title, s.text, 'memory', 's2_duplicate');
@@ -946,8 +971,13 @@ async function boot() {
         if (siege.left <= 0) { siege = null; enemies.clear(); st.tod = 0.27; st.vit = { ...st.vit, hp: Math.max(st.vit.hp, 60) }; playEnding(); }
       }
       if (input.hit('KeyF')) { player.flashlightOn = !player.flashlightOn; sound.click(); }
+      if (input.hit('KeyC')) {
+        player.quiet = !player.quiet;
+        toast(player.quiet ? 'Ты присел. Шаги звучат тише.' : 'Ты выпрямился.', 2);
+      }
+      input.run = effort.update(dt, input.run, Math.hypot(input.moveX, input.moveZ) > .08, player.quiet);
       player.flashPower = 1 - daylight(st.tod) * 0.8;
-      player.update(dt, input, look, apartments.collision(player.pos, player.floor), world.half, false, apartments.height);
+      player.update(dt, input, look, apartments.collision(player.pos, player.floor), world.half, false, floorHeight);
       const fwd = player.forward();
       const inApartments = apartments.inside(player.pos);
       const indoors = inApartments || homes.inside(player.pos) !== null || places.inside(player.pos) || seasonWorld.inside(player.pos);
@@ -961,7 +991,6 @@ async function boot() {
       // Голод и жажда.
       if (input.hit('Digit1')) { if (st.food > 0) { st.food--; st.vit = eat(st.vit); sound.gulp(); hud(); } else toast('Еды нет. Ищи в домах, в магазине и в ящиках на улицах.', 4); }
       if (input.hit('Digit2')) { if (st.water > 0) { st.water--; st.vit = drink(st.vit); sound.gulp(); hud(); } else toast('Воды нет. Ищи в домах, в магазине и в ящиках на улицах.', 4); }
-      st.vit = stepVitals(st.vit, dt, input.run && player.moving);
       const low = st.vit.food <= 0 || st.vit.water <= 0 ? 2 : st.vit.food < 20 || st.vit.water < 20 ? 1 : 0;
       if (low > hungerTold) toast(low === 2 ? 'Сил больше нет: без еды и воды здоровье уходит.' : st.vit.water < 20 ? 'Хочется пить.' : 'Хочется есть.', 5);
       hungerTold = low;
@@ -985,22 +1014,24 @@ async function boot() {
       const guideFloor = target?.elevation ?? 0;
       const localGoal = target && Math.abs(player.floor - guideFloor) < 0.2 && Math.abs(dog.floor - guideFloor) < 0.2 ? target.at : null;
       dog.update(dt, t, player.pos, fwd, inApartments ? localGoal : goal, 90, apartments.collision(dog.pos, dog.floor));
-      dog.floor = apartments.height(dog.pos, dog.floor);
+      dog.floor = floorHeight(dog.pos, dog.floor);
       if (dog.barked) sound.bark(Math.hypot(dog.pos.x - player.pos.x, dog.pos.z - player.pos.z));
       if (night && !siege) { shooter.update(dt, player.pos, fwd, world.lamps, Math.max(1, st.nights)); if (shooter.appeared) sound.sting(); } else shooter.mesh.visible = false;
       // Зоя поворачивается к тому, кто вошёл.
       const zd = Math.hypot(player.pos.x - zoya.root.position.x, player.pos.z - zoya.root.position.z);
       if (zd < 7) { const want = Math.atan2(player.pos.x - zoya.root.position.x, player.pos.z - zoya.root.position.z); let dy = want - zoya.root.rotation.y; while (dy > Math.PI) dy -= Math.PI * 2; while (dy < -Math.PI) dy += Math.PI * 2; zoya.root.rotation.y += dy * Math.min(1, dt * 3); }
-      if (player.stride - stepAt > (input.run ? 1.1 : 0.8)) { stepAt = player.stride; sound.step(); }
+      if (player.stride - stepAt > (input.run ? 1.1 : 0.8)) { stepAt = player.stride; sound.step(player.quiet); }
 
       // Оружие.
       const tenseSeason = seasonActive() && st.season.step !== 'complete';
       loudT = Math.max(0, loudT - dt);
+      if (loudT === 0) noise = null;
       if (input.hit('KeyX')) { arms.swap(); sound.click(); hud(); }
-      const ev = arms.update(dt, input.fire);
+      const ev = arms.update(dt, input.fire, () => effort.swing());
       if (ev === 'swing' || ev === 'shot') {
         const melee = ev === 'swing';
-        if (melee) sound.swing(); else { sound.shot(); loudT = 2; }
+        if (melee) sound.swing();
+        else { sound.shot(); loudT = 2.2; noise = { at: { ...player.pos }, radius: 27 }; }
         const dir = player.camera.getWorldDirection(new THREE.Vector3());
         const ray = new THREE.Ray(player.camera.position, dir);
         const range = melee ? WEAPON.axeRange : WEAPON.gunRange;
@@ -1011,14 +1042,30 @@ async function boot() {
         const end = ray.at(hit ?? wall.distance, new THREE.Vector3());
         if (!melee) ballistics.fire(arms.muzzle(), end);
         if (hit !== null) sound.thud();
-        else if (wall.pane) { ballistics.damage(wall.pane, end, dir); sound.glass(); loudT = Math.max(loudT, .8); }
+        else if (wall.pane) {
+          ballistics.damage(wall.pane, end, dir);
+          sound.glass();
+          if (melee) { loudT = 1.2; noise = { at: end, radius: 12 }; }
+        }
         hud();
       }
       else if (ev === 'empty') { sound.dry(); if (arms.hasAxe) { arms.cur = 'axe'; hud(); } toast('Патроны кончились.', 2.5); }
+      else if (ev === 'tired') { sound.breath(); toast('Переведи дыхание, чтобы ударить топором.', 2); }
 
       // Ночные копии.
       if (approachClown(raw, fwd)) return;
-      const tick = player.floor > 0.5 ? { damage: 0, screamed: false, near: false, died: [] } : enemies.update(dt, { t, player: player.pos, fwd, running: input.run && player.moving, flash: player.flashlightOn, night, indoors, dog: dog.pos, boxes: world.boxes, nooks: world.nooks, area: st.free ? null : AREA, siege: !!siege, season: tenseSeason, loud: tenseSeason && loudT > 0 });
+      if (!dispatchWatch && night && tenseSeason && st.season.step === 'home' && Math.hypot(player.pos.x - DISPATCH.x, player.pos.z - DISPATCH.z) < 18) {
+        dispatchWatch = true;
+        enemies.patrol(resolveCircle({ x: 55.7, z: 43 }, .37, world.boxes), 1.47);
+        enemies.patrol(resolveCircle({ x: 65, z: 53 }, .37, world.boxes), -1.15);
+      }
+      const tick = enemies.update(dt, {
+        player: player.pos, fwd, running: input.run && player.moving, moving: player.moving, quiet: player.quiet,
+        flash: player.flashlightOn, night, indoors, elevated: player.floor > .5, dog: dog.pos, boxes: world.boxes,
+        nooks: world.nooks, area: st.free ? null : AREA, floorAt: busHeight, siege: !!siege, season: tenseSeason, noise,
+      });
+      recoveryT = tick.near ? 6 : Math.max(0, recoveryT - dt);
+      st.vit = stepVitals(st.vit, dt, input.run && player.moving, indoors && recoveryT === 0 && !player.moving);
       if (tick.damage) { st.vit = hurt(st.vit, tick.damage); hitT = 1; sound.pain(); }
       if (tick.screamed) sound.scream();
       if (night && !wasNight) st.nights++;
@@ -1033,12 +1080,12 @@ async function boot() {
         if (Math.random() < 0.45) {
           // Иногда от копии остаётся то, что было у человека, из которого её слепили.
           const kind = arms.hasGun && Math.random() < 0.5 ? 'ammo' : Math.random() < 0.5 ? 'food' : 'water';
-          const s = places.drop(`drop:${++drops}`, kind, p);
+          const s = places.drop(`drop:${++drops}`, kind, p, busHeight(p));
           spots.push(s);
         }
       }
       if (night && !st.nightSeen && !noCine && !cine.active) { st.nightSeen = true; playNight(); }
-      else if (night && !nightTold) { nightTold = true; toast('Ночь. Город лепит копии из тех, кого стёр.\nОни идут на звук шагов. В дома не заходят.', 8); }
+      else if (night && !nightTold) { nightTold = true; toast('Ночь. Копии слышат шаги и обходят препятствия. Присядь и выключи фонарик, чтобы пройти незаметно.', 6); }
       if (!night) nightTold = false;
 
       // Стирание: ночью сильнее.
@@ -1047,7 +1094,7 @@ async function boot() {
       if (!st.free && !inArea(player.pos, 1.2) && inArea(player.pos, -1) && t - edgeT > 15) { edgeT = t; toast('Дальше стёрто. Пока двор не вспомнит своих, город не пустит.', 5); }
       if (pressure > 0.2 && !warned) { warned = true; toast('Не отходи от Тузика: город стирает тех, кого никто не помнит.', 6); }
       if (pressure >= 1) die('ТЕБЯ СТЁРЛИ', 'Рядом не было никого, кто тебя помнит. Держись ближе к Тузику.');
-      else if (st.vit.hp <= 0) die('ТЕБЯ НЕ СТАЛО', tick.damage ? 'Копии не устают. Ночью лучше переждать в доме — или найти, чем отбиваться.' : 'Без еды и воды долго не протянуть. Ищи припасы в домах и в магазине.');
+      else if (st.vit.hp <= 0) die('ТЕБЯ НЕ СТАЛО', tick.damage ? 'Уйди за угол и затаись, чтобы сбить преследование. Оставь немного сил на рывок.' : 'Без еды и воды долго не протянуть. Ищи припасы в домах и в магазине.');
 
       near = player.floor > 0.5 ? null : memories.find((m) => !m.found && Math.hypot(m.at.x - player.pos.x, m.at.z - player.pos.z) < 2.2) ?? null;
       spot = spotNear();
@@ -1071,7 +1118,7 @@ async function boot() {
       saveT += dt;
       if (saveT > 5) { saveT = 0; commit({}); }
     } else {
-      for (const k of ['KeyE', 'KeyF', 'KeyX', 'Digit1', 'Digit2']) input.hit(k);
+      for (const k of ['KeyE', 'KeyF', 'KeyX', 'KeyC', 'Digit1', 'Digit2']) input.hit(k);
       near = null;
       spot = null;
       climbTarget = null;
@@ -1139,6 +1186,11 @@ async function boot() {
     $('eraseBar').style.width = `${Math.round(p * 100)}%`;
     $('barFood').style.width = `${Math.round(st.vit.food)}%`;
     $('barWater').style.width = `${Math.round(st.vit.water)}%`;
+    const endurance = Math.round(effort.energy);
+    $('barEffort').style.width = `${endurance}%`;
+    $('effort').setAttribute('aria-valuenow', String(endurance));
+    $('effort').classList.toggle('winded', effort.winded);
+    $('bQuiet').setAttribute('aria-pressed', String(player.quiet));
     $('needs').classList.toggle('low', st.vit.food < 20 || st.vit.water < 20);
     $('clock').textContent = siege ? `☾ до рассвета ${Math.floor(Math.max(0, siege.left) / 60)}:${String(Math.floor(Math.max(0, siege.left) % 60)).padStart(2, '0')}` : `${daylight(st.tod) < 0.25 ? '☾' : '☀'} ${clockText(st.tod)}`;
     sound.setPressure(p);
@@ -1171,7 +1223,7 @@ async function boot() {
 
   // Для проверок и отладки.
   (window as unknown as Record<string, unknown>).__game = {
-    player, hero, dog, world, shooter, homes, enemies, arms, apartments, ballistics, seasonWorld,
+    player, hero, dog, world, shooter, homes, enemies, arms, apartments, ballistics, seasonWorld, effort,
     get mode() { return mode; }, get pressure() { return pressure; }, get found() { return found; },
     get st() { return st; }, get spot() { return spot; },
     setTime(v: number) { st.tod = v; }, setVit(v: Partial<Vitals>) { st.vit = { ...st.vit, ...v }; },

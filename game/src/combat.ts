@@ -1,30 +1,29 @@
 /**
  * Ночные враги и оружие.
- * «Эхо» — копии Стрелка, которые город лепит по ночам: идут на звук шагов, в дома не заходят.
+ * «Эхо» — копии Стрелка, которые город лепит по ночам: слышат шаги и ищут путь вокруг препятствий.
  * «Крикун» стоит неподвижно, пока на него не посветишь, — потом бросается.
  */
 import * as THREE from 'three';
 import { CFG, type Vec2 } from './config';
 import { FIRST_PERSON_LAYER, weaponGrips } from './hero';
-import { clearWalk, resolveCircle, streetLines, type Box } from './logic';
+import { clearWalk, resolveCircle, streetLines, walkPath, type Box } from './logic';
 import { axeMesh, gunMesh } from './loot';
 import type { Actor, Look } from './people';
 
 export const WEAPON = { axeDmg: 40, axeRange: 2.4, axeCool: 0.6, gunDmg: 34, gunRange: 45, gunCool: 0.13 } as const;
 type Kind = 'echo' | 'screamer';
-interface Enemy { kind: Kind; mesh: THREE.Group; actor: Actor; scream: number; dead: boolean; pos: Vec2; hp: number; aware: boolean; cool: number; stun: number; dying: number; dir: number; turnT: number; rush: number; gait: number; forced: boolean; windup: number }
-export interface Ctx { t: number; player: Vec2; fwd: Vec2; running: boolean; flash: boolean; night: boolean; indoors: boolean; dog: Vec2; boxes: readonly Box[]; nooks: readonly Vec2[]; area: Box | null; siege?: boolean; season?: boolean; loud?: boolean }
-export interface Tick { damage: number; screamed: boolean; near: boolean; died: Vec2[] }
-
-/** Не загораживают ли стены отрезок (грубо, шагом полметра). */
-export function blocked(a: Vec2, b: Vec2, boxes: readonly Box[]): boolean {
-  const d = Math.hypot(b.x - a.x, b.z - a.z), n = Math.ceil(d / 0.5);
-  for (let i = 1; i < n; i++) {
-    const x = a.x + ((b.x - a.x) * i) / n, z = a.z + ((b.z - a.z) * i) / n;
-    for (const q of boxes) if (x > q.minX && x < q.maxX && z > q.minZ && z < q.maxZ && q.maxX - q.minX > 0.6) return true;
-  }
-  return false;
+interface Enemy {
+  kind: Kind; mesh: THREE.Group; actor: Actor; pos: Vec2; hp: number; aware: boolean; dead: boolean; forced: boolean;
+  scream: number; cool: number; stun: number; dying: number; dir: number; turnT: number; windup: number;
+  memory: number; seenAt: Vec2; route: Vec2[]; routeT: number; moveT: number;
 }
+export interface Noise { at: Vec2; radius: number }
+export interface Ctx {
+  player: Vec2; fwd: Vec2; running: boolean; moving: boolean; quiet: boolean; flash: boolean; night: boolean; indoors: boolean;
+  elevated: boolean; dog: Vec2; boxes: readonly Box[]; nooks: readonly Vec2[]; area: Box | null; floorAt(p: Vec2): number;
+  siege?: boolean; season?: boolean; noise?: Noise | null;
+}
+export interface Tick { damage: number; screamed: boolean; near: boolean; died: Vec2[] }
 
 export class Enemies {
   readonly list: Enemy[] = [];
@@ -41,7 +40,11 @@ export class Enemies {
     g.position.set(pos.x, 0, pos.z);
     actor.play('idle');
     this.scene.add(g);
-    const enemy: Enemy = { kind, mesh: g, actor, scream: forced ? .65 : 0, dead: false, pos: { ...pos }, hp: kind === 'echo' ? 100 : forced ? 88 : 60, aware: forced, cool: .6, stun: 0, dying: 0, dir: Math.random() * 6.28, turnT: 0, rush: forced ? 8.8 : 0, gait: 0, forced, windup: 0 };
+    const enemy: Enemy = {
+      kind, mesh: g, actor, pos: { ...pos }, hp: kind === 'echo' ? 100 : forced ? 115 : 85, aware: forced, dead: false, forced,
+      scream: forced ? .65 : 0, cool: .6, stun: 0, dying: 0, dir: Math.random() * 6.28, turnT: 0, windup: 0,
+      memory: forced ? 4 : 0, seenAt: { ...pos }, route: [], routeT: 0, moveT: 0,
+    };
     this.list.push(enemy);
     return enemy;
   }
@@ -49,25 +52,30 @@ export class Enemies {
   /** Для проверок. */
   spawn(kind: Kind, pos: Vec2) { this.add(kind, pos); }
   startle(pos: Vec2) { return this.add('screamer', pos, true); }
+  patrol(pos: Vec2, dir: number) {
+    const enemy = this.add('echo', pos);
+    enemy.dir = dir;
+    enemy.turnT = 3;
+  }
 
   update(dt: number, c: Ctx): Tick {
     const out: Tick = { damage: 0, screamed: false, near: false, died: [] };
     if (c.night && !this.wasNight) { this.nights++; this.spawnT = 8; this.usedNooks.clear(); }
     this.wasNight = c.night;
     // Новые копии появляются на улицах в стороне от игрока.
-    if (c.night && !c.indoors) {
+    if (c.night && !c.indoors && !c.elevated) {
       this.spawnT -= dt;
       const echoes = this.list.filter((e) => e.kind === 'echo' && !e.dying).length;
       if (this.spawnT <= 0 && echoes < (c.siege ? 5 : Math.min(6, (c.season ? 3 : 2) + this.nights))) {
-        this.spawnT = c.siege ? 3 + Math.random() * 2.5 : c.season ? 5 + Math.random() * 5 : 7 + Math.random() * 6;
+        this.spawnT = c.siege ? 3 + Math.random() * 2.5 : c.season ? 4 + Math.random() * 4 : 7 + Math.random() * 6;
         const lines = streetLines();
-        const a = Math.random() * 6.28, d = 28 + Math.random() * 12;
+        const a = Math.random() * 6.28, d = (c.season && !c.siege ? 19 : 27) + Math.random() * 13;
         const p = { x: c.player.x + Math.sin(a) * d, z: c.player.z + Math.cos(a) * d };
         const snap = (v: number) => lines.reduce((m, l) => (Math.abs(l - v) < Math.abs(m - v) ? l : m));
         if (Math.random() < 0.5) p.x = snap(p.x) + (Math.random() - 0.5) * 3; else p.z = snap(p.z) + (Math.random() - 0.5) * 3;
         const lim = (CFG.blocks / 2) * CFG.pitch;
         const inA = !c.area || (p.x > c.area.minX + 2 && p.x < c.area.maxX - 2 && p.z > c.area.minZ + 2 && p.z < c.area.maxZ - 2);
-        if (inA && Math.abs(p.x) < lim && Math.abs(p.z) < lim && Math.hypot(p.x - c.player.x, p.z - c.player.z) > 22) this.add('echo', resolveCircle(p, 0.4, c.boxes));
+        if (inA && Math.abs(p.x) < lim && Math.abs(p.z) < lim && Math.hypot(p.x - c.player.x, p.z - c.player.z) > (c.season && !c.siege ? 15 : 22)) this.add('echo', resolveCircle(p, 0.4, c.boxes));
       }
       c.nooks.forEach((n, i) => {
         const d = Math.hypot(n.x - c.player.x, n.z - c.player.z);
@@ -75,81 +83,104 @@ export class Enemies {
         if (ok && !this.usedNooks.has(i) && d > 18 && d < 50 && this.list.filter((e) => e.kind === 'screamer').length < 2) { this.usedNooks.add(i); this.add('screamer', n); }
       });
     }
+    let canPlan = true;
     for (let i = this.list.length - 1; i >= 0; i--) {
       const e = this.list[i];
       const dx = c.player.x - e.pos.x, dz = c.player.z - e.pos.z;
-      const d = Math.hypot(dx, dz) || 0.001;
-      if (e.hp <= 0 && !e.dead && !e.dying) out.died.push({ ...e.pos });
-      if (e.dying > 0 || e.hp <= 0 || (!c.night && !e.forced) || d > 80) {
-        // Падает и уходит в асфальт, как будто его стёрли.
-        if (!e.dead) { e.dead = true; e.dying = 0.001; e.actor.play('die', { once: true, speed: 2.2 }); }
+      const d = Math.hypot(dx, dz) || .001;
+      if (e.hp <= 0 && !e.dead) out.died.push({ ...e.pos });
+      if (e.dead || e.hp <= 0 || (!c.night && !e.forced) || d > 76) {
+        if (!e.dead) { e.dead = true; e.actor.play('die', { once: true, speed: 2.2 }); }
         e.dying += dt;
         e.actor.update(dt);
-        if (e.dying > 1.7) e.mesh.position.y = -(e.dying - 1.7) * 1.6;
+        e.mesh.position.y = c.floorAt(e.pos) - Math.max(0, e.dying - 1.7) * 1.6;
         if (e.dying > 2.4) { this.scene.remove(e.mesh); this.list.splice(i, 1); }
         continue;
       }
-      if (d < 16) out.near = true;
+
       e.stun = Math.max(0, e.stun - dt);
       e.cool = Math.max(0, e.cool - dt);
-      let speed = 0, tx = dx / d, tz = dz / d;
-      if (e.kind === 'echo') {
-        const hears = d < 13 || (c.running && d < 30) || (c.loud && d < 34);
-        if (c.siege) e.aware = true;
-        else if (c.indoors && d > (c.season && c.loud ? 9 : 3)) e.aware = false; else if (hears && !blockedFar(e.pos, c.player, c.boxes, d)) e.aware = true;
-        if (e.aware) speed = c.season ? 4.45 : 3.6;
-        else {
-          e.turnT -= dt;
-          if (e.turnT <= 0) { e.turnT = 3 + Math.random() * 4; e.dir = Math.random() * 6.28; }
-          tx = Math.sin(e.dir); tz = Math.cos(e.dir); speed = 0.9;
-        }
-        // Пёс вцепляется в того, кто подошёл к нему вплотную.
-        if (e.stun <= 0 && Math.hypot(c.dog.x - e.pos.x, c.dog.z - e.pos.z) < 1.8 && e.aware && Math.random() < dt * (c.season ? .39 : .8)) e.stun = c.season ? .82 : 1.6;
-      } else {
-        const lit = c.flash && d < 11 && (-dx * c.fwd.x - dz * c.fwd.z) / d > 0.82 && !blocked(e.pos, c.player, c.boxes);
-        if (!e.aware && (lit || d < 3.2)) { e.aware = true; e.rush = 5.4; e.scream = 0.9; out.screamed = true; }
-        e.scream = Math.max(0, e.scream - dt);
-        if (e.aware) { e.rush -= dt; speed = e.scream > 0 ? 0 : 7.2; if (e.rush <= 0) e.dying = 0.001; }
+      e.scream = Math.max(0, e.scream - dt);
+      e.routeT = Math.max(0, e.routeT - dt);
+      e.memory = Math.max(0, e.memory - dt);
+      const proximity = c.quiet ? 2.05 : 3.65;
+      const sightRange = (c.quiet ? 5.2 : 10.5) + (c.flash ? 2.4 : 0);
+      const facing = (Math.sin(e.dir) * dx + Math.cos(e.dir) * dz) / d;
+      const sight = !c.elevated && d < sightRange && clearWalk(e.pos, c.player, .03, c.boxes);
+      const heardSteps = c.moving && d < (c.quiet ? 2.8 : c.running ? 23 : 7);
+      const atNoise = c.noise && Math.hypot(e.pos.x - c.noise.at.x, e.pos.z - c.noise.at.z) < c.noise.radius ? c.noise.at : null;
+      const seen = sight && (d < proximity || facing > .44 || e.aware);
+      const lit = sight && e.kind === 'screamer' && c.flash && (-dx * c.fwd.x - dz * c.fwd.z) / d > .74;
+      const found = !c.elevated && (c.siege || seen || lit || (heardSteps && (sight || c.running || d < 3.2)));
+      if (found || (atNoise && !c.elevated)) {
+        if (!e.aware && e.kind === 'screamer') { e.scream = .60; out.screamed = true; }
+        e.seenAt = { ...(found ? c.player : atNoise!) };
+        e.memory = e.forced ? 7 : 4.5;
       }
-      if (e.stun > 0) speed = 0;
-      const reach = c.season || e.forced ? 1.48 : 1.25;
-      const close = d < reach && e.aware && clearWalk(e.pos, c.player, 0, c.boxes);
-      const timed = c.season || e.forced;
-      if (timed && e.windup > 0) {
-        e.windup = Math.max(0, e.windup - dt);
+      // После потери цели проверяет последнее место, где слышал или видел игрока.
+      e.aware = e.memory > 0;
+      if (d < 14 && (e.aware || d < 4.5)) out.near = true;
+      let speed = 0, tx = 0, tz = 0;
+      if (e.aware) {
+        const target = e.seenAt;
+        if (clearWalk(e.pos, target, .295, c.boxes)) e.route.length = 0;
+        else if (canPlan && !e.routeT && Math.hypot(target.x - e.pos.x, target.z - e.pos.z) < 35) {
+          e.route = walkPath(e.pos, target, .33, c.boxes);
+          e.routeT = .85;
+          canPlan = false;
+        }
+        if (e.route.length && Math.hypot(e.pos.x - e.route[0].x, e.pos.z - e.route[0].z) < .33) e.route.shift();
+        const toward = e.route[0] ?? target;
+        tx = toward.x - e.pos.x;
+        tz = toward.z - e.pos.z;
+        const distance = Math.hypot(tx, tz);
+        if (distance > .45) { tx /= distance; tz /= distance; speed = e.kind === 'echo' ? (c.season ? 4.5 : 3.85) : 5.65; }
+        if (e.kind === 'echo' && e.stun <= 0 && Math.hypot(c.dog.x - e.pos.x, c.dog.z - e.pos.z) < 1.75 && Math.random() < dt * .30) e.stun = .56;
+      } else if (e.kind === 'echo') {
+        e.turnT -= dt;
+        if (e.turnT <= 0) { e.turnT = 2.6 + Math.random() * 3.7; e.dir = Math.random() * 6.28; }
+        tx = Math.sin(e.dir); tz = Math.cos(e.dir); speed = 1.12;
+      } else if (e.forced && d > 13) {
+        // Если игрок ушёл и затаился, крикун отстаёт. В бою он выдерживает несколько атак.
+        e.hp = 0;
+        e.dead = true;
+        e.actor.play('die', { once: true, speed: 2.2 });
+        continue;
+      }
+      if (e.stun > 0 || e.scream > 0) speed = 0;
+      const reach = e.kind === 'echo' ? 1.37 : 1.52;
+      const close = !c.elevated && d < reach && e.aware && clearWalk(e.pos, c.player, 0, c.boxes);
+      if (e.windup > 0) {
+        const cancel = e.stun > .32;
+        e.windup = cancel ? 0 : Math.max(0, e.windup - dt);
         speed = 0;
         if (!e.windup) {
-          e.cool = e.kind === 'echo' ? .87 : 1.1;
-          if (close && e.stun <= 0) {
-            out.damage += e.kind === 'echo' ? 17 : 43;
-            if (e.kind === 'screamer') e.dying = .001;
-          }
+          e.cool = e.kind === 'echo' ? .84 : 1.05;
+          if (close && !cancel) out.damage += e.kind === 'echo' ? (c.season ? 21 : 13) : e.forced ? 36 : 33;
         }
-      } else if (close) {
+      } else if (close && e.scream <= 0) {
         speed = 0;
-        if (e.cool <= 0 && e.stun <= 0) {
-          if (timed) e.windup = e.kind === 'echo' ? .28 : .32;
-          else if (e.kind === 'echo') { out.damage += 8; e.cool = 1.2; }
-          else { out.damage += 30; e.dying = 0.001; }
-        }
+        if (e.cool <= 0 && e.stun <= 0) e.windup = e.kind === 'echo' ? .37 : .49;
       }
+
       if (speed > 0) {
-        const next = resolveCircle({ x: e.pos.x + tx * speed * dt, z: e.pos.z + tz * speed * dt }, 0.4, c.boxes);
+        const next = resolveCircle({ x: e.pos.x + tx * speed * dt, z: e.pos.z + tz * speed * dt }, .37, c.boxes);
         const moved = Math.hypot(next.x - e.pos.x, next.z - e.pos.z);
-        if (moved < speed * dt * 0.3 && !e.aware) e.turnT = 0;
-        e.gait += moved;
+        if (!e.aware && moved < speed * dt * .25) e.turnT = 0;
+        e.moveT = moved > .005 ? .10 : Math.max(0, e.moveT - dt);
+        if (e.moveT && moved > .005) e.dir = Math.atan2(next.x - e.pos.x, next.z - e.pos.z);
         e.pos = next;
       }
+      if (close || e.scream > 0 || e.windup > 0) e.dir = Math.atan2(dx, dz);
       if (e.scream > 0) e.actor.play('scream', { speed: 1.6 });
+      else if (e.windup > 0) e.actor.play('attack', { speed: 1.65 });
       else if (e.stun > 0) e.actor.play('hit', { speed: 1.5 });
-      else if (e.windup > 0 || (!timed && close)) e.actor.play('attack', { speed: 1.4 });
-      else if (speed > 3) e.actor.play('run', { speed: speed > 6 ? 1.5 : 1 });
-      else if (speed > 0) e.actor.play('walk', { speed: 0.75 });
-      else e.actor.play('idle', { speed: e.kind === 'screamer' ? 0.15 : 1 });
+      else if (speed > 3 && e.moveT > 0) e.actor.play('run', { speed: e.kind === 'screamer' ? 1.22 : 1 });
+      else if (speed > 0 && e.moveT > 0) e.actor.play('walk', { speed: .75 });
+      else e.actor.play('idle', { speed: e.kind === 'screamer' ? .25 : 1 });
       e.actor.update(dt);
-      e.mesh.position.set(e.pos.x, 0, e.pos.z);
-      e.mesh.rotation.y = Math.atan2(e.aware ? dx : tx, e.aware ? dz : tz);
-      e.mesh.rotation.z = e.kind === 'screamer' && e.aware ? Math.sin(c.t * 40) * 0.08 : 0;
+      e.mesh.position.set(e.pos.x, c.floorAt(e.pos), e.pos.z);
+      e.mesh.rotation.y = e.dir;
     }
     return out;
   }
@@ -158,7 +189,7 @@ export class Enemies {
   hit(player: Vec2, fwd: Vec2, range: number, cone: number, dmg: number, boxes: readonly Box[], season = false): boolean {
     let best: Enemy | null = null, bd = range;
     for (const e of this.list) {
-      if (e.dying) continue;
+      if (e.dead || e.hp <= 0) continue;
       const dx = e.pos.x - player.x, dz = e.pos.z - player.z;
       const d = Math.hypot(dx, dz);
       // Вблизи конус шире: в упор не промахнуться.
@@ -168,8 +199,9 @@ export class Enemies {
     if (!best) return false;
     best.hp -= dmg;
     best.aware = true;
-    if (best.kind === 'screamer' && best.rush <= 0) best.rush = 4.5;
-    best.stun = Math.max(best.stun, season ? .18 : .35);
+    best.seenAt = { ...player };
+    best.memory = 5;
+    best.stun = Math.max(best.stun, best.kind === 'screamer' ? .16 : season ? .24 : .38);
     const k = (season ? .26 : .7) / (bd || 1);
     best.pos = resolveCircle({ x: best.pos.x + (best.pos.x - player.x) * k, z: best.pos.z + (best.pos.z - player.z) * k }, 0.4, boxes);
     return true;
@@ -180,8 +212,8 @@ export class Enemies {
     const target = new THREE.Box3(), point = new THREE.Vector3();
     for (const e of this.list) {
       if (e.dead || e.dying || e.hp <= 0) continue;
-      target.min.set(e.pos.x - 0.34, 0.08, e.pos.z - 0.34);
-      target.max.set(e.pos.x + 0.34, e.kind === 'screamer' ? 2.19 : 1.76, e.pos.z + 0.34);
+      target.min.set(e.pos.x - 0.34, e.mesh.position.y + .08, e.pos.z - 0.34);
+      target.max.set(e.pos.x + 0.34, e.mesh.position.y + (e.kind === 'screamer' ? 2.19 : 1.76), e.pos.z + 0.34);
       if (!ray.intersectBox(target, point)) continue;
       const d = ray.origin.distanceTo(point);
       if (d < distance) { best = e; distance = d; }
@@ -189,12 +221,12 @@ export class Enemies {
     if (!best) return null;
     best.hp -= damage;
     best.aware = true;
-    best.stun = Math.max(best.stun, 0.35);
-    if (best.kind === 'screamer' && best.rush <= 0) best.rush = 4.5;
+    best.seenAt = { x: ray.origin.x, z: ray.origin.z };
+    best.memory = 5;
+    best.stun = Math.max(best.stun, best.kind === 'screamer' ? .14 : .24);
     return distance;
   }
 }
-const blockedFar = (a: Vec2, b: Vec2, boxes: readonly Box[], d: number) => d > 13 && blocked(a, b, boxes);
 
 export type WeaponId = 'none' | 'axe' | 'gun';
 /** Оружие в руках: топор и автомат, видны перед камерой. */
@@ -232,12 +264,15 @@ export class Arms {
     if (have.length) this.cur = have[(have.indexOf(this.cur) + 1) % have.length];
   }
   /** Раз в кадр. Возвращает, что произошло: взмах, выстрел или пустой магазин. */
-  update(dt: number, fire: boolean): 'swing' | 'shot' | 'empty' | null {
+  update(dt: number, fire: boolean, spendSwing?: () => boolean): 'swing' | 'shot' | 'empty' | 'tired' | null {
     this.cool = Math.max(0, this.cool - dt);
     this.anim = Math.max(0, this.anim - dt);
-    let ev: 'swing' | 'shot' | 'empty' | null = null;
+    let ev: 'swing' | 'shot' | 'empty' | 'tired' | null = null;
     if (fire && this.cool <= 0) {
-      if (this.cur === 'axe') { this.cool = WEAPON.axeCool; this.anim = 0.3; ev = 'swing'; }
+      if (this.cur === 'axe') {
+        if (spendSwing && !spendSwing()) { this.cool = .5; ev = 'tired'; }
+        else { this.cool = WEAPON.axeCool; this.anim = .3; ev = 'swing'; }
+      }
       else if (this.cur === 'gun') {
         if (this.ammo > 0) { this.ammo--; this.cool = WEAPON.gunCool; this.anim = 0.07; ev = 'shot'; }
         else { this.cool = 0.4; ev = 'empty'; }

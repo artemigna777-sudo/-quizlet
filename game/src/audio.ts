@@ -149,7 +149,8 @@ export class Sound {
       this.voice = source;
     }).catch(() => { if (request === this.voiceRequest) onEnd?.(); });
   }
-  step() { this.tone(90, 45, 0.09, 0.22); }
+  step(quiet = false) { this.tone(90, 45, .09, quiet ? .08 : .22); }
+  breath() { this.tone(112, 74, .23, .11, 'triangle'); }
   private barkTake = 0;
   bark(distance = 2.5) {
     const ctx = this.ctx;

@@ -5,7 +5,7 @@ import { canvasTex, lambert } from './gfx';
 import type { Spot } from './homes';
 import { HOUSE12, HOUSE12_ID, house12SpotVisible, house12Target } from './house12';
 import type { Box } from './logic';
-import { loadModel } from './models';
+import { loadModel, supportAt } from './models';
 
 export const APARTMENTS: Vec2 = { x: CFG.pitch, z: -CFG.pitch };
 export const ENTRANCE: Vec2 = { x: APARTMENTS.x, z: APARTMENTS.z + 6.9 };
@@ -184,12 +184,15 @@ export async function buildApartments(scene: THREE.Scene, worldBoxes: Box[], bal
       for (let i = 0; i < 3; i++) box(s * (2.83 + i * .31), y + 1.62, 5.68, .034, .15, .035, metal);
       box(s * 3.02, y + 1.44, 5.62, .31, .45 + (variant % 3) * .12, .08, fabrics[variant]);
       const bed = put(variant % 3 === 0 ? 'Sofa_01' : 'vintage_day_bed', s * 8.19, y, -3.25, f, -s * Math.PI / 2);
-      put(variant % 2 ? 'electric_stove' : 'dining_table', s * 6.5, y, 3.5, f, Math.PI / 2);
-      put(variant % 2 ? 'potted_plant_04' : 'pot_enamel_01', s * 6.5, y + (variant % 2 ? 0.90 : 0.8), 3.48, f, s, 0.8);
+      const kitchen = variant % 2 ? 'electric_stove' : 'dining_table';
+      const kitchenTop = y + models.get(kitchen)!.size.y;
+      put(kitchen, s * 6.5, y, 3.5, f, Math.PI / 2);
+      put(variant % 2 ? 'potted_plant_04' : 'pot_enamel_01', s * 6.5, kitchenTop, 3.48, f, s, .72);
       put(variant % 3 === 1 ? 'painted_wooden_chair_01' : 'side_table_01', s * 7.55, y, 2.4, f, s * 0.45);
       const shelf = put(variant % 2 ? 'wooden_bookshelf_worn' : 'side_table_01', s * 3.0, y, -4.95, f);
       if (variant % 2 === 0) put('boombox', s * 3.0, y + models.get('side_table_01')!.size.y, -4.95, f, 0.2, 0.78);
-      const pillows = put('throw_pillows_01', s * 8.19, y + 0.5, -3.65, f, Math.PI / 2, 0.7);
+      const cushion = AT(s * 8.19, -3.64);
+      const pillows = put('throw_pillows_01', s * 8.19, supportAt(bed, cushion.x, cushion.z, y + .46, y + .37), -3.64, f, Math.PI / 2, .7);
       const wallItem = put(variant % 2 ? 'wall_clock' : 'hanging_picture_frame_01', s * 8.74, y + 1.54, -2.1, f, -s * Math.PI / 2);
       if (f === 2 && s === 1) backRoom.add(bed, shelf, pillows, wallItem);
       rug(fabrics[variant], s * 3.35, y, 3.92, 2.1, 1.75);
@@ -230,7 +233,7 @@ export async function buildApartments(scene: THREE.Scene, worldBoxes: Box[], bal
             box(8.10, top + 0.33, -4.86, 0.064, 0.074, 0.064, fabrics[variant]);
           }
           put('wooden_crate_02', 3.0, y, 5.30, f, 0.1, 0.67);
-          put('ceramic_vase_01', 7.08, y + models.get('side_table_01')!.size.y, 2.45, f, 0, 0.77);
+          put('ceramic_vase_01', 6.39, kitchenTop, 3.78, f, 0, .69);
           break;
         case 2:
           put('metal_tool_chest', -3.56, y, -4.42, f, 0.24, 0.68);
@@ -246,7 +249,7 @@ export async function buildApartments(scene: THREE.Scene, worldBoxes: Box[], bal
           break;
         case 4:
           put('Rockingchair_01', -6.98, y, -4.88, f, 0.44, 0.8);
-          put('rubber_duck_toy', -5.82, y + 0.07, -3.99, f, 0.3, 0.74);
+          put('rubber_duck_toy', -5.82, y, -3.99, f, .3, .74);
           put('carved_wooden_plate', -6.27, tableTop, 3.34, f, 0.2, 0.82);
           put('jug_01', -6.72, tableTop, 3.65, f, 0, 0.67);
           break;
@@ -258,7 +261,8 @@ export async function buildApartments(scene: THREE.Scene, worldBoxes: Box[], bal
           backRoom.add(put('plastic_monobloc_chair_01', 7.70, y, -4.18, f, -0.3, 0.64));
           break;
       }
-      box(s * 5, y + 2.86, 2.8, 0.76, 0.05, 0.32, lamp);
+      box(s * 5, y + 2.86, 2.8, .76, .05, .32, lamp);
+      box(s * 5, y + 2.94, 2.8, .105, .148, .08, metal);
     }
     surface(0, y + 1.5, -5.88, 4, 3, 0.24, brick, f);
     if (f === 0) {
@@ -266,7 +270,8 @@ export async function buildApartments(scene: THREE.Scene, worldBoxes: Box[], bal
       surface(0, 2.62, 5.88, 1.6, 0.76, 0.24, brick);
     } else surface(0, y + 1.5, 5.88, 4, 3, 0.24, brick, f);
     label(`${f + 1} ЭТАЖ`, 0, y + 1.62, 5.73, Math.PI, 1);
-    box(0, y + 2.84, 3.65, 0.86, 0.06, 0.34, lamp);
+    box(0, y + 2.84, 3.65, .86, .06, .34, lamp);
+    box(0, y + 2.93, 3.65, .13, .18, .11, metal);
   }
   surface(0, 9.12, 0, 18.35, 0.24, 12.32, concrete);
   surface(0, 0.02, 6.36, 2.6, 0.11, 1.05, concrete);
@@ -279,6 +284,8 @@ export async function buildApartments(scene: THREE.Scene, worldBoxes: Box[], bal
   box(-7.50, H + .26, -7.12, .55, .48, .49, trim);
   box(-7.50, H + .49, -7.12, .58, .05, .52, metal);
   box(-7.24, H + 1.34, -6.59, .018, .018, 1.39, trim);
+  box(-7.24, H + .675, -7.27, .043, 1.34, .048, metal);
+  box(-7.24, H + 1.34, -5.92, .15, .09, .10, metal);
   box(-7.24, H + 1.12, -6.74, .035, .44, .44, fabrics[2]);
   note('chapter2:balcony', 1, -7.52, .52, -7.12, 'Записка на табурете', '«Опять звонили из диспетчерской. Спросили номер квартиры, пока я стоял на балконе. Из трубки донёсся мой собственный ответ. После этого звонили ещё два раза».');
   label('ДОМ 12', 0, 2.64, 6.03, 0, 1.9);

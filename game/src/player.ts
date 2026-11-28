@@ -18,6 +18,8 @@ export class Player {
   /** Сколько прошёл (для шагов и покачивания). */
   stride = 0;
   moving = false;
+  quiet = false;
+  private crouch = 0;
   private flash = new THREE.SpotLight(0xfff1d6, 34, 26, 0.45, 0.55, 1.2);
   private hand: THREE.Mesh;
   private handK = 0;
@@ -65,7 +67,7 @@ export class Player {
     this.pitch = Math.max(-1.3, Math.min(1.3, this.pitch - look.y * 0.0023));
     const f = this.forward();
     const r = { x: -f.z, z: f.x };
-    const speed = frozen ? 0 : input.run ? CFG.run : CFG.walk;
+    const speed = frozen ? 0 : this.quiet ? 1.86 : input.run ? CFG.run : CFG.walk;
     const vx = (f.x * input.moveZ + r.x * input.moveX) * speed;
     const vz = (f.z * input.moveZ + r.z * input.moveX) * speed;
     const before = this.pos;
@@ -84,7 +86,8 @@ export class Player {
     this.hand.position.set(0.02, -0.75 + 0.63 * this.handK, -0.55);
     this.hand.rotation.set(-1.0 + 0.65 * this.handK, 0, 0.15);
 
-    this.camera.position.set(this.pos.x, this.floor + CFG.eye + this.bob, this.pos.z);
+    this.crouch += ((this.quiet ? .36 : 0) - this.crouch) * Math.min(1, dt * 13);
+    this.camera.position.set(this.pos.x, this.floor + CFG.eye + this.bob - this.crouch, this.pos.z);
     this.camera.rotation.set(this.pitch - 0.25 * this.handK, this.yaw, 0);
     this.flash.intensity = this.flashlightOn ? 34 * this.flashPower : 0;
   }

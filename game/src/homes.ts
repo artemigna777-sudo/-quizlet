@@ -9,12 +9,12 @@ import type { Vec2 } from './config';
 import { canvasTex, lambert } from './gfx';
 import type { Box } from './logic';
 import { LOOT_NAME, lootMesh, type LootKind } from './loot';
-import { loadModel, type Proto } from './models';
+import { loadModel, restOn, shelfSurfaces, supportAt, type Proto } from './models';
 import { photoCanvas } from './photos';
 import { HOMES, ITEMS, type HomeId, type Room } from './story';
 
 export interface Spot {
-  id: string; kind: 'note' | 'item' | 'gate' | 'loot' | 'bed' | 'bench' | 'talk' | 'tape' | 'deck' | 'pipe' | 'season'; home?: HomeId; room: Room; at: Vec2;
+  id: string; kind: 'note' | 'item' | 'gate' | 'loot' | 'bed' | 'bench' | 'talk' | 'tape' | 'deck' | 'pipe' | 'season' | 'bus-door'; home?: HomeId; room: Room; at: Vec2;
   title: string; text: string; mesh: THREE.Object3D | null; loot?: LootKind; photo?: string; elevation?: number;
 }
 export interface Homes {
@@ -262,6 +262,10 @@ export async function buildHomes(scene: THREE.Scene, boxes: Box[], ballistics: B
     doors.set(def.id, W(0, 6.4));
 
     // ───────── Мебель и вещи ─────────
+    const shelfLevels = (id: ModelId, expected: number[]) => {
+      const levels = shelfSurfaces(protos.get(id)!.root);
+      return expected.map((near) => levels.reduce((best, y) => Math.abs(y - near) < Math.abs(best - near) ? y : best, levels[0] ?? 0));
+    };
     /** Книги на полках, посуда на столах: мебель не стоит пустой. */
     const clutter = (obj: THREE.Object3D, id: ModelId) => {
       const add = (geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number, rz = 0) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.rotation.z = rz; obj.add(m); };
@@ -284,8 +288,8 @@ export async function buildHomes(scene: THREE.Scene, boxes: Box[], ballistics: B
         }
         if (geos.length) obj.add(new THREE.Mesh(mergeGeometries(geos), booksMat));
       };
-      if (id === 'Shelf_01') shelf(0.86, [0.07, 0.48, 0.88, 1.28, 1.68]);
-      else if (id === 'painted_wooden_shelves') shelf(0.4, [0.06, 0.42, 0.78]);
+      if (id === 'Shelf_01') shelf(Math.min(.86, protos.get(id)!.size.x * .69), shelfLevels(id, [.07, .48, .88, 1.28, 1.68]));
+      else if (id === 'painted_wooden_shelves') shelf(Math.min(.4, protos.get(id)!.size.x * .75), shelfLevels(id, [.06, .42, .78]));
       else if (id === 'wooden_table_02' || id === 'dining_table' || id === 'painted_wooden_table') {
         const p = protos.get(id)!;
         const top = p.size.y + 0.005, w = p.size.x * 0.4, d = p.size.z * 0.3;
@@ -299,8 +303,11 @@ export async function buildHomes(scene: THREE.Scene, boxes: Box[], ballistics: B
     };
     const loot = (kind: LootKind, name: string, room: Room, x: number, z: number, y: number) => {
       const m = lootMesh(kind);
-      m.position.set(x, FLOOR + y, z);
-      (room === 'A' ? A : B).add(m);
+      const group = room === 'A' ? A : B;
+      const p = W(x, z);
+      m.position.set(x, FLOOR, z);
+      restOn(m, y > 0 ? supportAt(group, p.x, p.z, FLOOR + y, FLOOR + .02) : FLOOR + .02);
+      group.add(m);
       spots.push({ id: `loot:${def.id}:${spots.length}`, kind: 'loot', home: def.id, room, at: W(x, z), title: name, text: '', mesh: m, loot: kind });
     };
     const put = (room: THREE.Group, id: ModelId, x: number, z: number, rot = 0, o: { y?: number; s?: number; solid?: boolean; rx?: number; rz?: number } = {}) => {
@@ -310,6 +317,18 @@ export async function buildHomes(scene: THREE.Scene, boxes: Box[], ballistics: B
       obj.scale.setScalar(k);
       obj.position.set(x, FLOOR + (o.y ?? 0), z);
       obj.rotation.set(o.rx ?? 0, rot, o.rz ?? 0);
+      const mounted = /^(?:wall_clock|hanging_|hanging_picture|fancy_picture|dartboard|lifebuoy|life_jacket|brass_pan)/.test(id);
+      if (!mounted) {
+        const p = W(x, z);
+        restOn(obj, o.y ? supportAt(room, p.x, p.z, FLOOR + o.y, FLOOR + .02) : FLOOR + .02);
+      } else if (id === 'hanging_industrial_lamp') {
+        const top = new THREE.Box3().setFromObject(obj).max.y;
+        if (top < H) {
+          const wire = new THREE.Mesh(new THREE.BoxGeometry(.027, H - top, .027), lambert({ color: 0x38352d }));
+          wire.position.set(x, (H + top) / 2, z);
+          room.add(wire);
+        }
+      }
       room.add(obj);
       clutter(obj, id);
       if (o.solid ?? (!o.y && p.size.y * k > 0.45)) {
@@ -611,7 +630,9 @@ export async function buildHomes(scene: THREE.Scene, boxes: Box[], ballistics: B
   yard('plastic_monobloc_chair_01', 1.2, 1.0, 2.2);
   yard('wooden_crate_02', -1.9, -2.4, 0.2, false);
   yard('planter_box_01', 2.5, -0.4, Q, false);
-  const yp = lootMesh('parts'); yp.position.set(-1.9, FLOOR + 0.4, -2.4); scene.add(yp);
+  const yp = lootMesh('parts'); yp.position.set(-1.9, FLOOR, -2.4);
+  restOn(yp, FLOOR + protos.get('wooden_crate_02')!.size.y);
+  scene.add(yp);
   spots.push({ id: 'loot:yard-parts', kind: 'loot', room: 'A', at: { x: -1.9, z: -2.4 }, title: 'гайки и болты', text: '', mesh: yp, loot: 'parts' });
   yard('WetFloorSign_01', -0.6, -0.9, 0.7, false);
   yard('metal_jug', -2.4, -1.4, 0, false);

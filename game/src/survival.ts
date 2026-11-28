@@ -20,19 +20,48 @@ export const SURV = {
 
 const clamp = (v: number) => Math.max(0, Math.min(100, v));
 
-export function stepVitals(v: Vitals, dt: number, running: boolean): Vitals {
+export function stepVitals(v: Vitals, dt: number, running: boolean, resting = true): Vitals {
   const k = running ? 1.5 : 1;
   const food = clamp(v.food - SURV.foodPerSec * k * dt);
   const water = clamp(v.water - SURV.waterPerSec * k * dt);
   let hp = v.hp;
   if (food <= 0) hp -= SURV.starve * dt;
   if (water <= 0) hp -= SURV.starve * dt;
-  if (food > SURV.regenFrom && water > SURV.regenFrom) hp += SURV.regen * dt;
+  if (resting && food > SURV.regenFrom && water > SURV.regenFrom) hp += SURV.regen * dt;
   return { hp: clamp(hp), food, water };
 }
 export const eat = (v: Vitals): Vitals => ({ ...v, food: clamp(v.food + SURV.eat) });
 export const drink = (v: Vitals): Vitals => ({ ...v, water: clamp(v.water + SURV.drink) });
 export const hurt = (v: Vitals, dmg: number): Vitals => ({ ...v, hp: clamp(v.hp - dmg) });
+
+export class Effort {
+  energy = 100;
+  winded = false;
+  private delay = 0;
+
+  update(dt: number, wantsSprint: boolean, moving: boolean, quiet: boolean) {
+    const sprinting = wantsSprint && moving && !quiet && !this.winded && this.energy > 0;
+    if (sprinting) {
+      this.energy = Math.max(0, this.energy - 25 * dt);
+      this.delay = .72;
+      if (this.energy === 0) this.winded = true;
+    } else {
+      this.delay = Math.max(0, this.delay - dt);
+      if (!this.delay) this.energy = clamp(this.energy + (moving && !quiet ? 15 : 24) * dt);
+      if (this.energy >= 27) this.winded = false;
+    }
+    return sprinting;
+  }
+
+  swing() {
+    if (this.energy < 26) return false;
+    this.energy -= 26;
+    this.delay = .72;
+    return true;
+  }
+
+  reset() { this.energy = 100; this.delay = 0; this.winded = false; }
+}
 
 /** Время суток 0…1: 0 — полночь, 0.5 — полдень. День (0.25…0.75) идёт медленнее ночи. */
 export function advanceClock(t: number, dt: number): number {

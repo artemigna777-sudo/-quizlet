@@ -46,6 +46,13 @@ export class Ballistics {
     this.panes.push({ mesh, open, bounds: new THREE.Box3().setFromObject(mesh).expandByScalar(0.004), hits: 0 });
   }
 
+  movePane(mesh: THREE.Mesh) {
+    const pane = this.panes.find((p) => p.mesh === mesh);
+    if (!pane) return;
+    mesh.updateWorldMatrix(true, false);
+    pane.bounds.setFromObject(mesh).expandByScalar(.004);
+  }
+
   trace(ray: THREE.Ray, range: number, boxes: readonly Box[]) {
     let distance = range;
     let wall: Box | null = null;

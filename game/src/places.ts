@@ -6,12 +6,12 @@ import { canvasTex, lambert } from './gfx';
 import type { Spot } from './homes';
 import { rng, type Box } from './logic';
 import { LOOT_NAME, lootMesh, type LootKind } from './loot';
-import { loadModel } from './models';
+import { loadModel, restOn, shelfSurfaces } from './models';
 import { SHOP } from './world';
 
 export const POST: Vec2 = { x: -57.5, z: -57.5 };
 
-export async function buildPlaces(scene: THREE.Scene, boxes: Box[], lootSites: readonly Vec2[], ballistics: Ballistics): Promise<{ spots: Spot[]; bulletBoxes: Box[]; inside(p: Vec2): boolean; drop(id: string, kind: LootKind, at: Vec2): Spot }> {
+export async function buildPlaces(scene: THREE.Scene, boxes: Box[], lootSites: readonly Vec2[], ballistics: Ballistics): Promise<{ spots: Spot[]; bulletBoxes: Box[]; inside(p: Vec2): boolean; drop(id: string, kind: LootKind, at: Vec2, floor?: number): Spot }> {
   const [shelf, table, crate, barrel, cash, rack, wet] = await Promise.all(['Shelf_01', 'painted_wooden_table', 'wooden_crate_02', 'barrel_03', 'CashRegister_01', 'steel_frame_shelves_01', 'WetFloorSign_01'].map(loadModel));
   const r = rng(555);
   const spots: Spot[] = [];
@@ -20,6 +20,7 @@ export async function buildPlaces(scene: THREE.Scene, boxes: Box[], lootSites: r
     const m = lootMesh(kind);
     m.position.set(x, y, z);
     m.rotation.y = r() * 6;
+    restOn(m, y);
     scene.add(m);
     spots.push({ id, kind: 'loot', room: 'A', at, title: name, text: '', mesh: m, loot: kind });
   };
@@ -54,33 +55,38 @@ export async function buildPlaces(scene: THREE.Scene, boxes: Box[], lootSites: r
   for (const z of [-3.5, 3.5]) { const w = new THREE.Mesh(new THREE.PlaneGeometry(3, 1.4), winMat); w.position.set(X0 + 0.12, 1.5, z); w.rotation.y = -Math.PI / 2; scene.add(w); ballistics.register(w, true); }
   const canMats = [0xb8322a, 0xd0a020, 0x3a7a4a, 0x2a5fa8, 0xc8c0b0].map((c) => lambert({ color: c }));
   const canGeo = new THREE.CylinderGeometry(0.05, 0.05, 0.1, 6);
+  const surfaces = shelfSurfaces(shelf.root);
+  const shelfAt = (preferred: number) => surfaces.reduce((best, y) => Math.abs(y - preferred) < Math.abs(best - preferred) ? y : best, surfaces[0] ?? 0);
+  const levels = [.07, .48, .88, 1.28, 1.68].map(shelfAt);
+  const canSpan = Math.min(.75, shelf.size.x * .74);
   const putShelf = (x: number, z: number, rot: number) => {
     const o = shelf.root.clone();
-    o.position.set(x, F, z); o.rotation.y = rot;
-    for (const y of [0.07, 0.48, 0.88, 1.28, 1.68]) for (let i = 0; i < 7; i++) if (r() < 0.3) { const c = new THREE.Mesh(canGeo, canMats[Math.floor(r() * canMats.length)]); c.position.set(-0.38 + i * 0.125, y + 0.05, 0); o.add(c); }
+    o.position.set(x, F + .02, z); o.rotation.y = rot;
+    for (const y of levels) for (let i = 0; i < 7; i++) if (r() < 0.3) { const c = new THREE.Mesh(canGeo, canMats[Math.floor(r() * canMats.length)]); c.position.set((i / 6 - .5) * canSpan, y + .05, 0); o.add(c); }
     scene.add(o);
     solid(x - 0.5, z - 0.16, x + 0.5, z + 0.16);
   };
   for (let i = 0; i < 5; i++) { putShelf(X0 + 3.4 + i * 2.1, Z0 + 0.42, 0); putShelf(X0 + 3.4 + i * 2.1, Z1 - 0.42, Math.PI); }
   for (let i = 0; i < 4; i++) { putShelf(X0 + 6 + i * 1.05, 0.16, 0); putShelf(X0 + 6 + i * 1.05, -0.16, Math.PI); }
   const counter = table.root.clone();
-  counter.position.set(X0 + 2.2, F, 3.4); counter.rotation.y = Math.PI / 2;
+  counter.position.set(X0 + 2.2, F + .02, 3.4); counter.rotation.y = Math.PI / 2;
   scene.add(counter);
   solid(X0 + 1.6, 2.2, X0 + 2.8, 4.6);
   const till = cash.root.clone();
-  till.position.set(X0 + 2.2, F + table.size.y, 3.0); till.rotation.y = Math.PI / 2;
+  till.position.set(X0 + 2.2, counter.position.y + table.size.y, 3.0); till.rotation.y = Math.PI / 2;
   const sgn = wet.root.clone(); sgn.position.set(X0 + 2.6, F, -0.9); sgn.rotation.y = 0.4;
   scene.add(till, sgn);
   for (const z of [-4.2, -2.4]) { const k = rack.root.clone(); k.position.set(X1 - 0.6, F, z); k.rotation.y = -Math.PI / 2; scene.add(k); solid(X1 - 0.9, z - 0.55, X1 - 0.3, z + 0.55); }
   for (const [x, z] of [[X1 - 1.2, 2.5], [X1 - 1.4, -3.2]]) { const c = crate.root.clone(); c.position.set(x, F, z); c.rotation.y = r() * 3; scene.add(c); solid(x - 0.5, z - 0.5, x + 0.5, z + 0.5); }
   const b = barrel.root.clone(); b.position.set(X1 - 1.1, F, 4.6); scene.add(b); solid(X1 - 1.45, 4.25, X1 - 0.75, 4.95);
-  ([['food', 3.4, 0.62, 'тушёнка'], ['food', 7.6, 1.02, 'сгущёнка'], ['water', 11.8, 0.62, 'минералка'], ['food', 9.7, 1.42, 'шпроты']] as const).forEach(([k, dx, y, n], i) => loot(`loot:shop:n${i}`, k, X0 + dx, F + y, Z0 + 0.42, { x: X0 + dx, z: Z0 + 1.0 }, n));
-  ([['water', 5.5, 0.62, 'лимонад «Буратино»'], ['food', 9.7, 0.62, 'перловка с мясом'], ['water', 11.8, 1.02, 'вода 0,5']] as const).forEach(([k, dx, y, n], i) => loot(`loot:shop:s${i}`, k, X0 + dx, F + y, Z1 - 0.42, { x: X0 + dx, z: Z1 - 1.0 }, n));
-  loot('loot:shop:c0', 'water', X0 + 8.1, F + 1.02, 0.16, { x: X0 + 8.1, z: 0.8 }, 'квас');
-  loot('loot:shop:c1', 'food', X0 + 7.05, F + 0.62, -0.16, { x: X0 + 7.05, z: -0.8 }, 'горошек');
+  const shelfY = (preferred: number) => F + .023 + shelfAt(preferred);
+  ([['food', 3.4, .62, 'тушёнка'], ['food', 7.6, 1.02, 'сгущёнка'], ['water', 11.8, .62, 'минералка'], ['food', 9.7, 1.42, 'шпроты']] as const).forEach(([k, dx, y, n], i) => loot(`loot:shop:n${i}`, k, X0 + dx, shelfY(y), Z0 + .42, { x: X0 + dx, z: Z0 + 1 }, n));
+  ([['water', 5.5, .62, 'лимонад «Буратино»'], ['food', 9.7, .62, 'перловка с мясом'], ['water', 11.8, 1.02, 'вода 0,5']] as const).forEach(([k, dx, y, n], i) => loot(`loot:shop:s${i}`, k, X0 + dx, shelfY(y), Z1 - .42, { x: X0 + dx, z: Z1 - 1 }, n));
+  loot('loot:shop:c0', 'water', X0 + 8.1, shelfY(1.02), .16, { x: X0 + 8.1, z: .8 }, 'квас');
+  loot('loot:shop:c1', 'food', X0 + 7.05, shelfY(.62), -.16, { x: X0 + 7.05, z: -.8 }, 'горошек');
   const noteMat = new THREE.MeshBasicMaterial({ color: 0xc8c0aa });
   const note = new THREE.Mesh(new THREE.PlaneGeometry(0.24, 0.32), noteMat);
-  note.rotation.set(-Math.PI / 2, 0, 0.3); note.position.set(X0 + 2.2, F + 0.98, 3.8);
+  note.rotation.set(-Math.PI / 2, 0, 0.3); note.position.set(X0 + 2.2, counter.position.y + table.size.y + .003, 3.8);
   scene.add(note);
   spots.push({ id: 'note:shop', kind: 'note', room: 'A', at: { x: X0 + 2.9, z: 3.8 }, title: 'Тетрадь под кассой', mesh: note,
     text: 'В долг:\nЗоя (2-й дом) — килька, 6 банок. Отдаст в пятницу.\nГена-лодочник — шурупы спрашивал. Сказала: у нас продукты.\nТёмина мама — хлеб, молоко. Записать на неё, не на мальчика.\n\nУчастковый оставил автомат у поста на углу, за гаражами, и не вернулся. Спросила, кто у нас участковый. Никто не вспомнил.' });
@@ -91,7 +97,7 @@ export async function buildPlaces(scene: THREE.Scene, boxes: Box[], lootSites: r
   scene.add(post);
   solid(POST.x - 1.3, POST.z - 1.3, POST.x + 1.3, POST.z + 1.3);
   const pc = crate.root.clone(); pc.scale.setScalar(0.7); pc.position.set(POST.x + 2.2, 0, POST.z + 0.2); scene.add(pc);
-  loot('loot:gun', 'gun', POST.x + 2.2, 0.36, POST.z + 0.2);
+  loot('loot:gun', 'gun', POST.x + 2.2, crate.size.y * .7, POST.z + .2);
   loot('loot:post-ammo', 'ammo', POST.x + 2.3, 0.02, POST.z + 1.2);
 
   // ───────── Ящики на улицах ─────────
@@ -100,7 +106,7 @@ export async function buildPlaces(scene: THREE.Scene, boxes: Box[], lootSites: r
     c.scale.setScalar(0.55); c.position.set(s.x, 0.05, s.z); c.rotation.y = r() * 3;
     scene.add(c);
     const k = r();
-    loot(`loot:w:${i}`, k < 0.4 ? 'food' : k < 0.74 ? 'water' : k < 0.87 ? 'ammo' : 'parts', s.x, 0.05 + 0.27, s.z);
+    loot(`loot:w:${i}`, k < 0.4 ? 'food' : k < 0.74 ? 'water' : k < 0.87 ? 'ammo' : 'parts', s.x, .05 + crate.size.y * .55, s.z);
   });
 
   // ───────── Вещи на тротуарах: мусор, бочки, покрышки, ящики, стулья ─────────
@@ -113,7 +119,7 @@ export async function buildPlaces(scene: THREE.Scene, boxes: Box[], lootSites: r
     if (inside(x, z)) continue;
     const k = Math.floor(r() * junk.length), m = junk[k], o = m.root.clone();
     o.position.set(x, 0.05, z); o.rotation.y = r() * 6.3;
-    if (k === 2 && r() < 0.5) o.rotation.z = Math.PI / 2;
+    if (k === 2 && r() < 0.5) { o.rotation.z = Math.PI / 2; restOn(o, .05); }
     scene.add(o);
     if (k === 1 || k === 3) solid(x - 0.4, z - 0.4, x + 0.4, z + 0.4);
     if (k === 0 && r() < 0.6) { const o2 = m.root.clone(); o2.position.set(x + 0.5, 0.05, z + 0.3); o2.rotation.y = r() * 6.3; o2.scale.setScalar(0.8 + r() * 0.4); scene.add(o2); }
@@ -122,6 +128,6 @@ export async function buildPlaces(scene: THREE.Scene, boxes: Box[], lootSites: r
   return {
     spots, bulletBoxes,
     inside: (p) => p.x > X0 && p.x < X1 && p.z > Z0 && p.z < Z1,
-    drop(id, kind, at) { loot(id, kind, at.x, 0.03, at.z); return spots.pop()!; },
+    drop(id, kind, at, floor = 0) { loot(id, kind, at.x, Math.max(.05, floor), at.z); return spots.pop()!; },
   };
 }

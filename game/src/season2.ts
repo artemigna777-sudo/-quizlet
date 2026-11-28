@@ -134,8 +134,8 @@ export function seasonObjective(s: SeasonProgress): string {
 }
 
 export function seasonCheckpoint(s: SeasonProgress): Vec2 {
-  if (s.step === 'home' || s.step === 'complete') return { x: -8, z: 18.2 };
-  if (s.step === 'register' || s.step === 'relay' || s.step === 'call' || s.step === 'handoff') return DISPATCH_ENTRY;
+  if (s.step === 'complete') return { x: -8, z: 18.2 };
+  if (s.step === 'register' || s.step === 'relay' || s.step === 'call' || s.step === 'handoff' || s.step === 'home') return DISPATCH_ENTRY;
   if (s.step === 'bus' || s.step === 'office') return DEPOT_ENTRY;
   return WORKSHOP_ENTRY;
 }

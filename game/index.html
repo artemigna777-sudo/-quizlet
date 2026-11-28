@@ -42,6 +42,8 @@ html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:syste
 #bBino{right:calc(env(safe-area-inset-right) + 240px);bottom:calc(env(safe-area-inset-bottom) + 18px)}
 #bAct{right:calc(env(safe-area-inset-right) + 104px);bottom:calc(env(safe-area-inset-bottom) + 96px);background:#ff7a2e;color:#111;font-family:Russo,sans-serif;font-size:14px;width:80px;height:80px;display:none}
 #bMap{left:calc(env(safe-area-inset-left) + 18px);top:calc(env(safe-area-inset-top) + 74px);font-size:25px}
+#bQuiet{left:calc(env(safe-area-inset-left) + 80px);top:calc(env(safe-area-inset-top) + 79px);width:49px;height:49px;font:700 12px system-ui}
+#bQuiet[aria-pressed="true"]{background:#285245;border-color:#a1c9a3}
 .touch:not(.armed) #bFire,.touch:not(.two) #bSwap,.touch:not(.bino) #bBino{display:none}
 .touch .pc{display:none}
 #bag{margin-top:6px;display:flex;gap:10px;align-items:center;font-size:14px;font-weight:700;text-shadow:0 1px 0 #000,0 0 6px #000;font-family:system-ui,sans-serif}
@@ -53,6 +55,10 @@ html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:syste
 #needs i{display:block;width:64px;height:8px;border-radius:5px;background:rgba(255,255,255,.15);overflow:hidden}
 #needs i b{display:block;height:100%;background:#e0a84a}
 #needs i b.w{background:#4fb0e8}
+#effort{display:flex;align-items:center;justify-content:flex-end;gap:6px;margin-top:5px;font:700 10px system-ui;color:#d6e1cc;text-shadow:0 1px 3px #000}
+#effort i{width:71px;height:6px;border:1px solid #aaa993a0;background:#141c19af;border-radius:5px;overflow:hidden}
+#effort b{display:block;width:100%;height:100%;background:#a8bd74}
+#effort.winded b{background:#d88e5a}
 #hit{position:fixed;inset:0;pointer-events:none;opacity:0;background:radial-gradient(ellipse at 50% 50%,rgba(140,0,0,0) 40%,rgba(150,10,10,.85) 100%)}
 #binoMask{position:fixed;inset:0;pointer-events:none;opacity:0;transition:opacity .15s;background:radial-gradient(circle at 34% 50%,rgba(0,0,0,0) 0 27vh,#000 28vh),radial-gradient(circle at 66% 50%,rgba(0,0,0,0) 0 27vh,#000 28vh);background-blend-mode:darken;mix-blend-mode:multiply}
 #cine{position:fixed;inset:0;z-index:5;display:none;pointer-events:none}
@@ -128,6 +134,7 @@ html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:syste
   <div><div id="mem">ВОСПОМИНАНИЯ <b id="memN">0</b>/<span id="memAll">7</span><div id="hold" style="display:none">В РУКАХ: <b id="holdName"></b></div></div>
     <div id="bag"><span id="clock"></span><span class="pc">1 🥫 <b id="nFood">0</b></span><span class="pc">2 💧 <b id="nWater">0</b></span><span>🔩 <b id="nParts">0</b></span><span id="weapon"></span></div></div>
   <div id="right"><div id="needs"><span>🍞</span><i><b id="barFood"></b></i><span>💧</span><i><b id="barWater" class="w"></b></i></div>
+    <div id="effort" role="meter" aria-label="Выносливость" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100"><span>СИЛЫ</span><i><b id="barEffort"></b></i></div>
     <div id="erase"><span>СТИРАНИЕ</span><i><b id="eraseBar"></b></i></div></div>
 </div>
 <div id="binoMask"></div>
@@ -145,6 +152,7 @@ html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:syste
 <button class="btn" id="bBino" aria-label="Бинокль">🔭</button>
 <button class="btn" id="bAct">ВЗЯТЬ</button>
 <button class="btn" id="bMap" aria-label="Открыть блокнот">📓</button>
+<button class="btn" id="bQuiet" aria-label="Присесть" aria-pressed="false">ТИХО</button>
 <div id="cine"><i></i><i></i><h2 id="cineTitle"></h2><p id="cineSub"></p><button id="skip">Пропустить ›</button></div>
 <div id="rotate"><b>↻</b>Поверни телефон горизонтально</div>
 
