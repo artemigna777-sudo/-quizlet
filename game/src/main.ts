@@ -16,11 +16,13 @@ import { Input } from './input';
 import { Instruments } from './instruments';
 import { clearWalk, resolveCircle, stepErasure } from './logic';
 import { animateMemories, buildMemories, type Memory } from './memories';
+import { propVisibility } from './models';
 import { drawNotebook } from './notebook';
 import { buildPlaces } from './places';
 import { loadPeople } from './people';
 import { photoCanvas } from './photos';
 import { Player } from './player';
+import { RenderQuality } from './render-quality';
 import { Shooter } from './shooter';
 import { buildSeasonWorld } from './season2-world';
 import { advanceSeason, canUseSeasonSpot, readSeasonProgress, WORKSHOP, WORKSHOP_ENTRY, DEPOT, DEPOT_ENTRY, DISPATCH, DISPATCH_ENTRY, seasonCheckpoint, seasonObjective, seasonTarget, SPOT_ACTION, SEASON_POINTS, type PowerRoute, type SeasonDecision, type SeasonEvent, type SeasonProgress, type SeasonSpot } from './season2';
@@ -72,6 +74,7 @@ async function boot() {
   renderer.setPixelRatio(1);
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
+  renderer.shadowMap.autoUpdate = false;
   const world = buildWorld();
   const player = new Player();
   const dog = new Dog();
@@ -198,28 +201,40 @@ async function boot() {
   let murkaSaid = false;
   let currentGoal: Vec2 | null = null;
 
-  // Качество: «высокое» — чётче и с тенями, «обычное» — для слабых телефонов. Игра сама понижает его, если тормозит.
   const QKEY = 'erased-town:quality';
-  let chosen: string | null = null;
-  try { chosen = localStorage.getItem(QKEY); } catch { /* приватный режим */ }
-  let high = chosen === 'high' || (!input.touch && chosen !== 'low');
-  let probeT = 0, probeN = 0;
+  let selected: 'auto' | 'low' | 'high' = 'auto';
+  try {
+    const saved = localStorage.getItem(QKEY);
+    if (saved === 'low' || saved === 'high') selected = saved;
+  } catch { /* приватный режим */ }
+  const adaptive = new RenderQuality(input.touch);
+  let high = false, drawOnce = true;
+  const updateProps = propVisibility(world.scene);
   world.scene.traverse((o) => {
     const m = o as THREE.Mesh;
-    if (m.isMesh && !(m.material instanceof THREE.MeshBasicMaterial)) { m.castShadow = true; m.receiveShadow = true; }
+    if (!m.isMesh) return;
+    const materials = Array.isArray(m.material) ? m.material : [m.material];
+    if (materials.some((mat) => !mat.transparent && !(mat instanceof THREE.MeshBasicMaterial) && !(mat instanceof THREE.ShaderMaterial))) {
+      m.castShadow = o.parent !== world.scene || o.position.y > .12;
+      m.receiveShadow = true;
+    }
   });
   const applyQuality = () => {
+    high = selected === 'high' || (selected === 'auto' && adaptive.shadows);
     renderer.shadowMap.enabled = high;
+    renderer.shadowMap.needsUpdate = high;
     world.setShadows(high);
     world.setBudget(!high);
     player.setShadows(high);
-    $('quality').textContent = `КАЧЕСТВО: ${high ? 'ВЫСОКОЕ' : 'ОБЫЧНОЕ'}`;
+    $('quality').textContent = `ГРАФИКА: ${{ auto: 'АВТО', low: 'ЭКО', high: 'ВЫСОКАЯ' }[selected]}`;
     resize();
   };
   const resize = () => {
     const w = innerWidth, h = innerHeight;
-    const k = Math.max(1, Math.min(w, h) / (high ? 480 : input.touch ? 235 : CFG.pixels));
+    const height = selected === 'auto' ? adaptive.height : selected === 'high' ? 480 : input.touch ? 236 : CFG.pixels;
+    const k = Math.max(1, Math.min(w, h) / height, Math.max(w, h) / 1440);
     renderer.setSize(Math.round(w / k), Math.round(h / k), false);
+    drawOnce = true;
     cine.cam.aspect = w / h;
     cine.cam.updateProjectionMatrix();
     player.camera.aspect = w / h;
@@ -227,7 +242,12 @@ async function boot() {
   };
   addEventListener('resize', resize);
   applyQuality();
-  $('quality').onclick = () => { high = !high; chosen = high ? 'high' : 'low'; try { localStorage.setItem(QKEY, chosen); } catch { /* приватный режим */ } applyQuality(); };
+  $('quality').onclick = () => {
+    selected = selected === 'auto' ? 'low' : selected === 'low' ? 'high' : 'auto';
+    adaptive.resetWindow();
+    try { localStorage.setItem(QKEY, selected); } catch { /* приватный режим */ }
+    applyQuality();
+  };
 
   const show = (id: string, on: boolean) => $(id).classList.toggle('on', on);
   const toast = (text: string, sec = 4) => { const t = $('toast'); t.textContent = text; t.style.opacity = '1'; toastT = sec; };
@@ -264,6 +284,8 @@ async function boot() {
   const setMode = (m: Mode) => {
     if (mode === 'instrument' && m !== 'instrument') instruments.close();
     mode = m;
+    drawOnce = true;
+    adaptive.resetWindow();
     document.body.classList.toggle('cine', m === 'cine');
     document.body.classList.toggle('scaring', m === 'scare');
     show('instruments', m === 'instrument');
@@ -930,39 +952,47 @@ async function boot() {
   const clock = new THREE.Clock();
   let t = 0;
   let nextFrameAt = 0;
+  let nextShadowAt = 0;
+  let wasPortrait = false;
   const frame = (now: number) => {
     requestAnimationFrame(frame);
     if (document.hidden) { clock.getDelta(); nextFrameAt = 0; return; }
     const portrait = input.touch && innerHeight > innerWidth;
+    if (portrait !== wasPortrait) {
+      $('rotate').style.display = portrait ? 'flex' : 'none';
+      wasPortrait = portrait;
+      drawOnce = true;
+    }
+    if (portrait) { clock.getDelta(); nextFrameAt = 0; return; }
     if (mode === 'instrument') {
       // Экран прибора непрозрачный. Рисуем только его, чтобы не расходовать кадр на невидимый город.
-      $('rotate').style.display = portrait ? 'flex' : 'none';
-      if (!portrait) instruments.update(now);
+      instruments.update(now);
       input.frame();
       if (input.hit('Escape')) { sound.say(null); setMode('play'); }
       clock.getDelta();
       nextFrameAt = 0;
       return;
     }
-    const activeView = !portrait && (mode === 'play' || mode === 'cine' || mode === 'peek' || mode === 'climb' || mode === 'scare');
-    const interval = activeView ? (input.touch ? 1000 / 30 : 0) : 1000 / 12;
+    const activeView = mode === 'play' || mode === 'cine' || mode === 'peek' || mode === 'climb' || mode === 'scare';
+    if (!activeView && !drawOnce) {
+      if (mode === 'map' && input.hit('KeyM')) setMode('play');
+      else for (const key of ['KeyE', 'KeyF', 'KeyX', 'KeyC', 'KeyM', 'Digit1', 'Digit2', 'Space']) input.hit(key);
+      clock.getDelta(); nextFrameAt = 0;
+      return;
+    }
+    const interval = activeView && input.touch ? 1000 / 30 : 0;
     if (interval > 0 && now + 0.8 < nextFrameAt) return;
     nextFrameAt = interval > 0 && now - nextFrameAt < interval ? nextFrameAt + interval : now + interval;
     const raw = clock.getDelta();
     const dt = Math.min(0.05, raw);
     t += dt;
     const look = input.frame();
-    $('rotate').style.display = portrait ? 'flex' : 'none';
-    const playing = mode === 'play' && !portrait;
+    const playing = mode === 'play';
     const night = isNight(st.tod);
     let zoom = false;
     if (playing) {
       playT += dt;
-      // Первые секунды игры меряем скорость: если кадров мало — переходим на обычное качество.
-      if (high && !chosen && probeN >= 0) {
-        probeT += raw; probeN++;
-        if (probeT > 5) { if (probeN / probeT < 26) { high = false; applyQuality(); toast('Качество понижено, чтобы игра шла плавно. Вернуть можно в паузе.', 5); } probeN = -1; }
-      }
+      if (selected === 'auto' && adaptive.sample(raw)) applyQuality();
       st.tod = advanceClock(st.tod, dt);
       // Оборона двора: ночь стоит, пока не выйдет время.
       if (siege) {
@@ -1201,8 +1231,9 @@ async function boot() {
     cine.update(raw);
     const cameraPosition = cine.active ? cine.cam.position : player.camera.position;
     world.update(t, cameraPosition);
+    updateProps(cameraPosition, !high);
     seasonWorld.update(cameraPosition, high);
-    homes.update(t);
+    homes.update(t, cameraPosition);
     apartments.update(t, cameraPosition, high);
     ballistics.update(dt);
     murka.visible = revealed(st, 'zoya');
@@ -1215,7 +1246,12 @@ async function boot() {
     player.showFlash(!cine.active);
     zoya.update(dt);
     if (shooter.mesh.visible) shooterBody.update(dt);
+    if (high && (drawOnce || now >= nextShadowAt)) {
+      renderer.shadowMap.needsUpdate = true;
+      nextShadowAt = now + (input.touch ? 100 : 64);
+    }
     renderer.render(world.scene, cine.active ? cine.cam : player.camera);
+    drawOnce = false;
   };
   player.update(0, input, { x: 0, y: 0 }, world.boxes, world.half, true);
   arms.update(0, false);
@@ -1230,7 +1266,7 @@ async function boot() {
     start: startGame, cine, playIntro, playNight, playEnding, talkZoya, zoya,
     openMap,
     get siege() { return siege; }, setSiegeLeft(v: number) { if (siege) siege.left = v; },
-    setQuality(h: boolean) { high = h; applyQuality(); },
+    setQuality(h: boolean) { selected = h ? 'high' : 'low'; applyQuality(); },
   };
 }
 

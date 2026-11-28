@@ -15,7 +15,7 @@ export function canvasTex(w: number, h: number, draw: (g: CanvasRenderingContext
   draw(c.getContext('2d')!, w, h);
   const t = new THREE.CanvasTexture(c);
   t.magFilter = THREE.NearestFilter;
-  t.minFilter = THREE.NearestFilter;
+  t.minFilter = repeat[0] > 1 || repeat[1] > 1 ? THREE.NearestMipmapLinearFilter : THREE.NearestFilter;
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.repeat.set(repeat[0], repeat[1]);
   t.colorSpace = THREE.SRGBColorSpace;

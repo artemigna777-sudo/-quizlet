@@ -25,7 +25,7 @@ export interface Homes {
   hideItem(id: string): void;
   /** В каком доме стоит точка (null — на улице). */
   inside(p: Vec2): HomeId | null;
-  update(t: number): void;
+  update(t: number, camera: THREE.Vector3): void;
 }
 
 const FLOOR = 0.05;
@@ -608,6 +608,7 @@ export async function buildHomes(scene: THREE.Scene, boxes: Box[], ballistics: B
     g.add(gate);
     const lamp = new THREE.PointLight(0xffb060, 0, 10, 1.2);
     lamp.position.set(0, 2.3, -2.7);
+    lamp.visible = false;
     g.add(lamp);
     gates.set(def.id, { mesh: gate, box: solid(1.5, -0.6, 2.7, -0.4), B, lamp, saved });
     spots.push({ id: `gate:${def.id}`, kind: 'gate', home: def.id, room: 'A', at: W(2.1, -0.2), title: 'Стёртая комната', text: '', mesh: null });
@@ -660,6 +661,12 @@ export async function buildHomes(scene: THREE.Scene, boxes: Box[], ballistics: B
     },
     hideItem(id) { const m = itemMeshes.get(id); if (m) m.visible = false; },
     inside(p) { for (const h of HOMES) { const c = SITE[h.id]; if (Math.abs(p.x - c.x) < 5 && Math.abs(p.z - c.z) < 5) return h.id; } return null; },
-    update(t) { staticTex.offset.set(Math.floor(t * 14) * 0.17, Math.floor(t * 14) * 0.29); },
+    update(t, camera) {
+      staticTex.offset.set(Math.floor(t * 14) * 0.17, Math.floor(t * 14) * 0.29);
+      for (const { lamp } of gates.values()) {
+        const origin = lamp.parent!.position, reach = lamp.visible ? 18 : 15;
+        lamp.visible = lamp.intensity > 0 && (origin.x - camera.x) ** 2 + (origin.z - camera.z) ** 2 < reach * reach;
+      }
+    },
   };
 }

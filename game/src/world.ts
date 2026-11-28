@@ -9,8 +9,11 @@ import { CFG, type Vec2 } from './config';
 import { FACE_GLASS, type Facade, type GlassTile } from './facade';
 import { canvasTex, lambert } from './gfx';
 import { rng, streetLines, type Box } from './logic';
+import { parkedCars } from './parked-car';
 import { daylight } from './survival';
 import { SEASON_BLOCKS } from './season2';
+import { buildSky } from './sky';
+import { streetWear, wearPatch } from './street-wear';
 
 export interface Lamp { x: number; z: number; lx: number; lz: number; head: THREE.Mesh; mode: 'on' | 'off' | 'flicker'; phase: number }
 export interface World {
@@ -51,6 +54,7 @@ export function buildWorld(): World {
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(CFG.fog);
   const fog = (scene.fog = new THREE.Fog(CFG.fog, 3, 38));
+  const updateSky = buildSky(scene);
   const hemi = new THREE.HemisphereLight(0x5a6488, 0x141218, 0.6);
   const sun = new THREE.DirectionalLight(0x8090c0, 0.4);
   scene.add(hemi, sun, sun.target);
@@ -74,12 +78,13 @@ export function buildWorld(): World {
 
   // ───────── Земля и разметка ─────────
   const asphalt = canvasTex(64, 64, (g, w, h) => {
-    g.fillStyle = '#4c4d54'; g.fillRect(0, 0, w, h);
+    g.fillStyle = '#55575a'; g.fillRect(0, 0, w, h);
     grain(g, w, h, 500, 0.22);
-    g.strokeStyle = '#2a2a2e';
+    g.strokeStyle = '#444647';
     g.beginPath(); g.moveTo(10, 0); g.lineTo(18, 20); g.lineTo(12, 40); g.lineTo(22, 64); g.stroke();
   }, [span / 4, span / 4]);
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(span, span, 48, 48), new THREE.MeshLambertMaterial({ map: asphalt }));
+  asphalt.minFilter = THREE.LinearMipmapLinearFilter;
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(span, span), new THREE.MeshLambertMaterial({ map: asphalt }));
   ground.rotation.x = -Math.PI / 2;
   scene.add(ground);
   const dashV: number[] = [];
@@ -103,28 +108,42 @@ export function buildWorld(): World {
   scene.add(dashes);
 
   // ───────── Текстуры домов ─────────
+  const glazing = (g: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, tint = '#527188') => {
+    g.fillStyle = 'rgba(12,15,19,.24)'; g.fillRect(x - 2, y + h, w + 4, 3);
+    g.fillStyle = '#dddace'; g.fillRect(x - 1, y - 1, w + 2, h + 2);
+    const glass = g.createLinearGradient(x, y, x, y + h);
+    glass.addColorStop(0, tint); glass.addColorStop(.45, '#354959'); glass.addColorStop(1, '#233039');
+    g.fillStyle = glass; g.fillRect(x, y, w, h);
+    g.fillStyle = 'rgba(207,220,219,.23)'; g.fillRect(x + 1, y + 1, w - 2, .5); g.fillRect(x + 1, y + 2, .75, h - 3);
+    g.fillStyle = '#a9a699'; g.fillRect(x - 1.6, y + h + .2, w + 3.2, .7);
+  };
   /** Панель: два пролёта, окно и балкон. */
-  const panelTex = (base: string, rx: number, ry: number) => canvasTex(64, 32, (g, w, h) => {
-    g.fillStyle = base; g.fillRect(0, 0, w, h);
-    grain(g, w, h, 90, 0.1);
+  const panelTex = (base: string, rx: number, ry: number) => canvasTex(128, 64, (g) => {
+    g.scale(2, 2);
+    g.fillStyle = base; g.fillRect(0, 0, 64, 32);
+    grain(g, 64, 32, 90, 0.1);
     g.strokeStyle = 'rgba(0,0,0,.35)'; g.strokeRect(0.5, 0.5, 31, 31); g.strokeRect(32.5, 0.5, 31, 31);
-    g.fillStyle = '#e8e4d8'; g.fillRect(8, 7, 16, 15);
-    g.fillStyle = '#2c3f5c'; g.fillRect(10, 9, 5, 11); g.fillRect(17, 9, 5, 11);
     // Сохраняем последовательность генератора, чтобы не сдвинуть старые находки и дворы.
     const dusty = r() < 0.45, warm = r() < 0.25;
-    if (dusty) { g.fillStyle = '#3a4d66'; g.fillRect(10, 9, 5, 3); }
-    if (warm) { g.fillStyle = '#574e51'; g.fillRect(17, 9, 5, 11); }
-    g.fillStyle = '#e8e4d8'; g.fillRect(38, 5, 20, 14);
-    g.fillStyle = '#2c3f5c'; g.fillRect(40, 7, 16, 10);
+    glazing(g, 9, 8, 14, 13, dusty ? '#537080' : '#5a788a');
+    glazing(g, 39, 6, 18, 12);
+    if (warm) { g.fillStyle = 'rgba(179,143,104,.65)'; g.fillRect(17, 9, 5, 10); }
+    g.fillStyle = '#b7b4a9'; g.fillRect(15.5, 8, 1, 13); g.fillRect(47.5, 6, 1, 12);
+    for (const x of [8, 12.5, 22.5, 40, 56]) {
+      const damp = g.createLinearGradient(0, 22, 0, 31);
+      damp.addColorStop(0, 'rgba(52,55,45,.19)'); damp.addColorStop(1, 'rgba(52,55,45,0)');
+      g.fillStyle = damp; g.fillRect(x, 22, 1, 9);
+    }
     g.fillStyle = pick(['#7a8a96', '#a05a4a', '#5a7a6a', '#8a8068']); g.fillRect(36, 19, 24, 9);
     g.strokeStyle = 'rgba(0,0,0,.3)'; for (let x = 38; x < 60; x += 4) { g.beginPath(); g.moveTo(x, 19); g.lineTo(x, 28); g.stroke(); }
   }, [rx, ry]);
-  const brickTex = (rx: number, ry: number) => canvasTex(32, 32, (g, w, h) => {
+  const brickTex = (rx: number, ry: number) => canvasTex(64, 64, (g) => {
+    const w = 32, h = 32; g.scale(2, 2);
     g.fillStyle = pick(['#a0563e', '#b06a48', '#8f5a4a']); g.fillRect(0, 0, w, h);
     g.strokeStyle = 'rgba(0,0,0,.25)';
     for (let y = 0; y < h; y += 4) { g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke(); for (let x = (y / 4) % 2 ? 0 : 4; x < w; x += 8) { g.beginPath(); g.moveTo(x, y); g.lineTo(x, y + 4); g.stroke(); } }
-    g.fillStyle = '#efe9da'; g.fillRect(8, 7, 16, 16);
-    g.fillStyle = '#2c3f5c'; g.fillRect(10, 9, 5, 12); g.fillRect(17, 9, 5, 12);
+    glazing(g, 9, 8, 14, 14);
+    g.fillStyle = '#beb4a4'; g.fillRect(15.2, 8, 1.6, 14);
   }, [rx, ry]);
   const woodTex = (base: string) => canvasTex(64, 32, (g, w, h) => {
     g.fillStyle = base; g.fillRect(0, 0, w, h);
@@ -146,6 +165,14 @@ export function buildWorld(): World {
   const metal = lambert({ color: 0x5a5e66 });
 
   const detail: THREE.BufferGeometry[] = [], rails: THREE.BufferGeometry[] = [], curbs: THREE.BufferGeometry[] = [];
+  const concrete = lambert({ color: 0x8a8a8e }), railing = lambert({ color: 0x4a5560 }), curb = lambert({ color: 0xa8a8a4 });
+  const wear = streetWear(), patches: THREE.BufferGeometry[] = [];
+  const consolidate = (group: THREE.Group, material: THREE.Material, pieces: THREE.BufferGeometry[]) => {
+    if (!pieces.length) return;
+    group.add(new THREE.Mesh(mergeGeometries(pieces), material));
+    pieces.forEach((piece) => piece.dispose());
+    pieces.length = 0;
+  };
   let replaceBlock = false;
   const bit = (to: THREE.BufferGeometry[], w: number, h: number, d: number, x: number, y: number, z: number) => { if (replaceBlock) return; const g = new THREE.BoxGeometry(w, h, d); g.translate(x, y, z); to.push(g); };
   /** Цоколь, парапет на крыше, балконы по длинным сторонам, будки и антенны. */
@@ -197,7 +224,20 @@ export function buildWorld(): World {
     geo.computeVertexNormals();
     return geo;
   };
-  const crownMats = [0x4f7a3a, 0x7a8a3a, 0xb8862a, 0xa85a2a, 0x5a8a4a].map((c) => lambert({ color: c }));
+  const crownColors = ['#617a48', '#777d43', '#a18748', '#925d3b', '#526b43'].map(hex);
+  const leafMap = canvasTex(64, 48, (g, w, h) => {
+    const random = rng(340);
+    g.fillStyle = '#afb198'; g.fillRect(0, 0, w, h);
+    for (let i = 0; i < 220; i++) {
+      const x = random() * 64, y = random() * 48, length = 2 + random() * 7;
+      g.fillStyle = '#535b4c';
+      g.fillRect(x, y + 1, length, 2);
+      g.fillStyle = ['#cdd0b4', '#eee4bb', '#878f77', '#bdbb96', '#e0dbbd'][i % 5];
+      g.fillRect(x + 1, y, length * .72, 2);
+    }
+  }, [2, 1]);
+  leafMap.minFilter = THREE.LinearMipmapLinearFilter;
+  const foliageMat = lambert({ map: leafMap, vertexColors: true });
   const barkTex = canvasTex(24, 32, (c, w, h) => {
     c.fillStyle = '#655545'; c.fillRect(0, 0, w, h);
     for (let x = 0; x < w; x += 3) { c.fillStyle = x % 2 ? '#8b7a65' : '#433b35'; c.fillRect(x, x % 5, 1, h); c.fillRect(x + 1, 20 - x % 9, 1, 9); }
@@ -205,20 +245,41 @@ export function buildWorld(): World {
   const trunkMat = lambert({ map: barkTex });
   const trunkGeo = new THREE.CylinderGeometry(0.58, 1, 1, 7);
   const foliageGeo = new THREE.IcosahedronGeometry(1, 1);
+  const foliagePos = foliageGeo.getAttribute('position');
+  for (let i = 0; i < foliagePos.count; i++) {
+    const x = foliagePos.getX(i), y = foliagePos.getY(i), z = foliagePos.getZ(i);
+    const shape = .98 + .16 * Math.sin(x * 8 + y * 9) * Math.cos(z * 7 - x * 5);
+    foliagePos.setXYZ(i, x * shape, y * shape, z * shape);
+  }
+  foliageGeo.computeVertexNormals();
   const treePieces = new Map<THREE.Material, THREE.BufferGeometry[]>();
   const treeMatrix = new THREE.Matrix4(), treeQ = new THREE.Quaternion(), treeScale = new THREE.Vector3(), treePos = new THREE.Vector3();
   const branchDir = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
-  const treePiece = (geo: THREE.BufferGeometry, mat: THREE.Material) => {
+  const treePiece = (geo: THREE.BufferGeometry, mat: THREE.Material, tint?: THREE.Color) => {
     treeMatrix.compose(treePos, treeQ, treeScale);
     const pieces = treePieces.get(mat) ?? [];
-    pieces.push(geo.clone().applyMatrix4(treeMatrix));
+    const piece = geo.clone().applyMatrix4(treeMatrix);
+    if (tint) {
+      const points = geo.getAttribute('position'), colors = new Float32Array(points.count * 3);
+      for (let i = 0; i < points.count; i++) {
+        const shade = .67 + (points.getY(i) * .5 + .5) * .45;
+        colors.set([tint.r * shade, tint.g * shade, tint.b * shade], i * 3);
+      }
+      piece.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    }
+    pieces.push(piece);
     treePieces.set(mat, pieces);
   };
   const tree = (x: number, z: number) => {
     const h = 2.2 + r() * 1.6;
-    const crown = 1.3 + r() * 0.9, color = pick(crownMats), angle = r() * 3;
+    const crown = 1.3 + r() * 0.9, color = pick(crownColors), angle = r() * 3;
+    plantTree(x, z, h, crown, color, angle);
+  };
+  const plantTree = (x: number, z: number, h: number, crown: number, color: THREE.Color, angle: number) => {
     solid(x, z, 0.3, 0.3, h);
     if (replaceBlock) return;
+    patches.push(wearPatch('shadow', x + .42, .057, z + .48, crown * 3.2, crown * 2.35, angle));
+    patches.push(wearPatch('leaves', x + .18, .061, z + .24, crown * 2.9, crown * 2.6, angle));
     treeQ.identity(); treePos.set(x, h * 0.58, z); treeScale.set(0.19, h * 1.16, 0.19);
     treePiece(trunkGeo, trunkMat);
     for (let i = 0; i < 5; i++) {
@@ -228,27 +289,21 @@ export function buildWorld(): World {
       treeScale.set(0.105 - i * 0.008, branchDir.length(), 0.105 - i * 0.008);
       treeQ.setFromUnitVectors(up, branchDir.normalize()); treePos.set(x + bx * 0.5, baseY + by * 0.5, z + bz * 0.5);
       treePiece(trunkGeo, trunkMat);
-      const size = crown * (0.63 + (i % 2) * 0.13);
+      const size = crown * (0.53 + (i % 3) * 0.12);
       treeQ.setFromAxisAngle(up, a); treePos.set(x + bx, baseY + by + size * 0.47, z + bz);
       treeScale.set(size, size * (0.78 + (i % 3) * 0.13), size * 0.88);
-      treePiece(foliageGeo, color);
+      treePiece(foliageGeo, foliageMat, color);
+      treePos.set(x + bx * 1.38, baseY + by * .82 + size * .23, z + bz * 1.38);
+      treeScale.set(size * .57, size * .49, size * .62);
+      treePiece(foliageGeo, foliageMat, color);
     }
     treeQ.setFromAxisAngle(up, angle); treePos.set(x, h * 1.4 + crown * 0.32, z); treeScale.set(crown * 0.73, crown * 0.72, crown * 0.69);
-    treePiece(foliageGeo, color);
+    treePiece(foliageGeo, foliageMat, color);
   };
   const wheelGeo = new THREE.CylinderGeometry(0.32, 0.32, 0.22, 8);
-  const glass = lambert({ color: 0x2a3a50 });
+  const parkedCar = parkedCars();
   const car = (x: number, z: number, alongX: boolean) => {
-    const g = new THREE.Group();
-    const paint = lambert({ color: pick(CARS) });
-    const body = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.7, 1.75), paint);
-    body.position.y = 0.7;
-    const cab = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.6, 1.6), glass);
-    cab.position.set(-0.2, 1.33, 0);
-    const top = new THREE.Mesh(new THREE.BoxGeometry(2.25, 0.08, 1.65), paint);
-    top.position.set(-0.2, 1.66, 0);
-    g.add(body, cab, top);
-    for (const [wx, wz] of [[1.35, 0.85], [1.35, -0.85], [-1.35, 0.85], [-1.35, -0.85]]) { const wh = new THREE.Mesh(wheelGeo, dark); wh.rotation.x = Math.PI / 2; wh.position.set(wx, 0.32, wz); g.add(wh); }
+    const g = parkedCar(pick(CARS));
     g.position.set(x, 0, z);
     if (!alongX) g.rotation.y = Math.PI / 2;
     if (r() < 0.5) g.rotation.y += Math.PI;
@@ -393,13 +448,26 @@ export function buildWorld(): World {
       for (let i = previous[4]; i < nooks.length; i++) nooks[i] = { x: cx - 10.7, z: cz + 7 };
       replaceBlock = false;
     }
+    if (kind === 'yard') {
+      plantTree(-10.8, 1.38, 3.18, 1.66, crownColors[1], .63);
+      plantTree(10.7, -1.64, 3.1, 1.54, crownColors[4], 1.4);
+      patches.push(wearPatch('water', 2.9, .059, 3.6, 3.6, 2.7, .2));
+    }
+    if (cx === SEASON_BLOCKS[1].x && cz === SEASON_BLOCKS[1].z) {
+      patches.push(wearPatch('shadow', cx - 4, .06, -3.89, 4.45, 12.7));
+      patches.push(wearPatch('water', cx + .16, .061, -6.09, 3.8, 3.5, .28));
+      patches.push(wearPatch('water', cx - 2.7, .061, 3.25, 5.4, 2.7, 1.05));
+    }
+    patches.push(wearPatch('water', cx + (bx % 3 - 1) * 7, .038, cz + 14.9, 4.1, 1.75, .09));
+    if ((bx + bz) % 2 === 0) patches.push(wearPatch('water', cx - 14.71, .037, cz + (bz % 3 - 1) * 8, 4.8, 1.55, Math.PI / 2));
     const group = new THREE.Group();
     group.add(...scene.children.slice(firstObject));
-    for (const [mat, pieces] of treePieces) {
-      group.add(new THREE.Mesh(mergeGeometries(pieces), mat));
-      pieces.forEach((piece) => piece.dispose());
-    }
+    for (const [mat, pieces] of treePieces) consolidate(group, mat, pieces);
     treePieces.clear();
+    consolidate(group, concrete, detail);
+    consolidate(group, railing, rails);
+    consolidate(group, curb, curbs);
+    consolidate(group, wear, patches);
     scene.add(group);
     blocks.push({ x: cx, z: cz, group });
   }
@@ -474,14 +542,9 @@ export function buildWorld(): World {
   const wireGeo = new THREE.BufferGeometry();
   wireGeo.setAttribute('position', new THREE.Float32BufferAttribute(wire, 3));
   scene.add(new THREE.LineSegments(wireGeo, new THREE.LineBasicMaterial({ color: 0x14141a })));
-  // Все мелкие детали города — тремя сетками.
-  scene.add(new THREE.Mesh(mergeGeometries(detail), lambert({ color: 0x8a8a8e })), new THREE.Mesh(mergeGeometries(rails), lambert({ color: 0x4a5560 })), new THREE.Mesh(mergeGeometries(curbs), lambert({ color: 0xa8a8a4 })));
-  const pool = [0, 1, 2].map(() => { const l = new THREE.PointLight(0xbcd2ff, 0, 16, 1.2); scene.add(l); return l; });
+  const pool = [0, 1, 2].map(() => { const l = new THREE.PointLight(0xffe1b0, 0, 15, 1.4); scene.add(l); return l; });
 
   // ───────── Небо ─────────
-  const moon = new THREE.Mesh(new THREE.SphereGeometry(3.2, 12, 10), new THREE.MeshBasicMaterial({ color: 0xe8e3d2, fog: false }));
-  const sunBall = new THREE.Mesh(new THREE.SphereGeometry(4.5, 12, 10), new THREE.MeshBasicMaterial({ color: 0xfff2c0, fog: false }));
-  scene.add(moon, sunBall);
   const N = 320;
   const base = new Float32Array(N * 3);
   for (let i = 0; i < N; i++) { base[i * 3] = (r() - 0.5) * 24; base[i * 3 + 1] = r() * 9; base[i * 3 + 2] = (r() - 0.5) * 24; }
@@ -544,39 +607,39 @@ export function buildWorld(): World {
   };
 
   // ───────── День и ночь ─────────
-  const skyN = hex('#0d0f18'), skyD = hex('#9cc3e6'), skyDusk = hex('#d98a5a');
-  const hemiN = hex('#5a6488'), hemiD = hex('#ffffff'), gndN = hex('#141218'), gndD = hex('#7a7468');
-  const sunN = hex('#8090c0'), sunD = hex('#fff0d8');
+  const skyN = hex('#121c2b'), skyD = hex('#b0c3cc'), skyDusk = hex('#c78563');
+  const hemiN = hex('#6f83a1'), hemiD = hex('#e4eef4'), gndN = hex('#1b1721'), gndD = hex('#817775');
+  const sunN = hex('#7890bd'), sunD = hex('#fff0d6'), sunDusk = hex('#edaf7e');
   let day = 0;
   let economy = false;
   const setBudget = (on: boolean) => {
     economy = on;
-    ashGeo.setDrawRange(0, on ? 80 : N);
-    pool.forEach((lamp, index) => { lamp.visible = !on || index === 0; });
+    ashGeo.setDrawRange(0, on ? 70 : N);
   };
   const sky = new THREE.Color();
   const setTime = (tod: number) => {
     day = daylight(tod);
-    const dusk = Math.max(0, 1 - Math.abs(day - 0.35) / 0.3) * 0.55;
-    sky.copy(skyN).lerp(skyD, day).lerp(skyDusk, dusk);
+    const a = (tod - 0.25) * Math.PI * 2;
+    const dusk = Math.max(0, 1 - Math.abs(Math.sin(a) - .07) / .34);
+    sky.copy(skyN).lerp(skyD, day).lerp(skyDusk, dusk * .46);
     (scene.background as THREE.Color).copy(sky);
     fog.color.copy(sky);
     fog.near = 3 + day * 12;
-    fog.far = economy ? 33 + day * 37 : 38 + day * 72;
+    fog.far = economy ? 35 + day * 34 : 45 + day * 57;
     hemi.color.copy(hemiN).lerp(hemiD, day);
     hemi.groundColor.copy(gndN).lerp(gndD, day);
-    hemi.intensity = 0.6 + day * 1.5;
-    sun.color.copy(sunN).lerp(sunD, day);
-    sun.intensity = 0.4 + day * 1.5;
-    const a = (tod - 0.25) * Math.PI * 2;
-    if (day > 0.2) sunDir.set(Math.cos(a) * 10, Math.max(3.5, Math.sin(a) * 12), 5).normalize(); else sunDir.set(-6, 12, 4).normalize();
-    sunBall.userData.a = a;
-    ashMat.opacity = 1 - day * 0.8;
+    hemi.intensity = .63 + day * 1.1;
+    sun.color.copy(sunN).lerp(sunD, day).lerp(sunDusk, dusk * .64);
+    sun.intensity = .42 + day * 1.46 + dusk * .46;
+    if (day > 0.2 || dusk > .4) sunDir.set(Math.cos(a) * 10, Math.max(2.1, Math.sin(a) * 12), -4.4).normalize(); else sunDir.set(-6, 12, 4).normalize();
+    updateSky(sky, day, dusk, a);
+    wear.color.copy(skyN).lerp(hemiD, .49 + day * .51);
+    ashMat.opacity = .70 - day * .55;
   };
   setTime(0);
 
   const update = (t: number, cam: THREE.Vector3) => {
-    const drawDistance = fog.far + 30;
+    const drawDistance = fog.far + 26;
     for (const b of blocks) b.group.visible = (b.x - cam.x) ** 2 + (b.z - cam.z) ** 2 < drawDistance ** 2;
     sun.target.position.set(Math.round(cam.x), 0, Math.round(cam.z));
     sun.position.copy(sun.target.position).addScaledVector(sunDir, 70);
@@ -590,13 +653,9 @@ export function buildWorld(): World {
     lit.sort((a, b) => a.d - b.d);
     pool.forEach((p, i) => {
       const it = lit[i];
-      if (it && it.d < 45 * 45) { p.position.set(it.l.lx, 4.2, it.l.lz); p.intensity = 15; } else p.intensity = 0;
+      p.visible = night && (!economy || i === 0);
+      if (p.visible && it && it.d < 36 * 36) { p.position.set(it.l.lx, 4.2, it.l.lz); p.intensity = 22; } else p.intensity = 0;
     });
-    const a = (sunBall.userData.a as number) ?? 0;
-    sunBall.position.set(cam.x + Math.cos(a) * 70, Math.sin(a) * 60, cam.z - 40);
-    sunBall.visible = Math.sin(a) > -0.05;
-    moon.position.set(cam.x - Math.cos(a) * 60, -Math.sin(a) * 55, cam.z - 60);
-    moon.visible = Math.sin(a) < 0.1;
     const p = ashGeo.attributes.position.array as Float32Array;
     for (let i = 0; i < (economy ? Math.min(80, N) : N); i++) {
       p[i * 3] = cam.x + ((((base[i * 3] + Math.sin(t * 0.8 + i) * 0.3 - cam.x) % 24) + 36) % 24) - 12;

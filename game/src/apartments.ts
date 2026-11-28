@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Ballistics } from './ballistics';
 import { CFG, type Vec2 } from './config';
 import { canvasTex, lambert } from './gfx';
@@ -74,11 +75,13 @@ export async function buildApartments(scene: THREE.Scene, worldBoxes: Box[], bal
   const stops: Box[][] = [[], [], []];
   const spots: Spot[] = [];
   const backRoom = new THREE.Group();
+  const shells: THREE.Mesh[] = [];
   let balconyGlass: THREE.Mesh | null = null;
   root.add(backRoom);
   const box = (x: number, y: number, z: number, w: number, h: number, d: number, material: THREE.Material | THREE.Material[]) => {
     const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), material);
     mesh.position.set(x, y, z); mesh.receiveShadow = true; root.add(mesh);
+    shells.push(mesh);
     return mesh;
   };
   const collider = (x: number, y: number, z: number, w: number, h: number, d: number): Box => ({ minX: APARTMENTS.x + x - w / 2, maxX: APARTMENTS.x + x + w / 2, minZ: APARTMENTS.z + z - d / 2, maxZ: APARTMENTS.z + z + d / 2, minY: y - h / 2, maxY: y + h / 2 });
@@ -416,6 +419,7 @@ export async function buildApartments(scene: THREE.Scene, worldBoxes: Box[], bal
     }
   };
   setProgress(HOUSE12.street);
+  bakeShells(root, backRoom, shells.filter((mesh) => mesh !== gate));
   return {
     spots, bulletBoxes, inside, onStairs, setProgress, traverse,
     target(step: number) { return spots.find((s) => s.id === house12Target(step)); },
@@ -432,4 +436,43 @@ export async function buildApartments(scene: THREE.Scene, worldBoxes: Box[], bal
     },
     height: apartmentHeight,
   };
+}
+
+/** Стены, лестница и рамы делят материалы. Сюжетная комната и остекление управляются отдельно. */
+function bakeShells(root: THREE.Group, backRoom: THREE.Group, meshes: readonly THREE.Mesh[]) {
+  root.updateWorldMatrix(true, true);
+  const batches = new Map<THREE.Group, Map<THREE.Material, THREE.BufferGeometry[]>>();
+  const relative = new THREE.Matrix4();
+  const transforms = new Map([root, backRoom].map((owner) => [owner, owner.matrixWorld.clone().invert()]));
+  for (const mesh of meshes) {
+    let owner = root;
+    for (let parent = mesh.parent; parent && parent !== root; parent = parent.parent) if (parent === backRoom) owner = backRoom;
+    const source = (mesh.geometry as THREE.BufferGeometry).toNonIndexed().applyMatrix4(relative.multiplyMatrices(transforms.get(owner)!, mesh.matrixWorld));
+    const byMaterial = batches.get(owner) ?? new Map<THREE.Material, THREE.BufferGeometry[]>();
+    batches.set(owner, byMaterial);
+    const add = (material: THREE.Material, part: THREE.BufferGeometry) => {
+      const batch = byMaterial.get(material) ?? [];
+      batch.push(part);
+      byMaterial.set(material, batch);
+    };
+    if (Array.isArray(mesh.material)) {
+      for (const { start, count, materialIndex } of source.groups) {
+        const part = new THREE.BufferGeometry();
+        for (const name of ['position', 'normal', 'uv']) {
+          const { array, itemSize } = source.getAttribute(name);
+          part.setAttribute(name, new THREE.BufferAttribute(array.slice(start * itemSize, (start + count) * itemSize), itemSize));
+        }
+        add(mesh.material[materialIndex!], part);
+      }
+      source.dispose();
+    } else add(mesh.material, source);
+    mesh.removeFromParent();
+    mesh.geometry.dispose();
+  }
+  for (const [owner, byMaterial] of batches) for (const [material, parts] of byMaterial) {
+    const merged = new THREE.Mesh(mergeGeometries(parts), material);
+    merged.receiveShadow = true;
+    owner.add(merged);
+    parts.forEach((part) => part.dispose());
+  }
 }
