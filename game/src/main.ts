@@ -909,7 +909,16 @@ async function boot() {
     requestAnimationFrame(frame);
     if (document.hidden) { clock.getDelta(); nextFrameAt = 0; return; }
     const portrait = input.touch && innerHeight > innerWidth;
-    if (!portrait && mode === 'instrument') instruments.update(now);
+    if (mode === 'instrument') {
+      // Экран прибора непрозрачный. Рисуем только его, чтобы не расходовать кадр на невидимый город.
+      $('rotate').style.display = portrait ? 'flex' : 'none';
+      if (!portrait) instruments.update(now);
+      input.frame();
+      if (input.hit('Escape')) { sound.say(null); setMode('play'); }
+      clock.getDelta();
+      nextFrameAt = 0;
+      return;
+    }
     const activeView = !portrait && (mode === 'play' || mode === 'cine' || mode === 'peek' || mode === 'climb' || mode === 'scare');
     const interval = activeView ? (input.touch ? 1000 / 30 : 0) : 1000 / 12;
     if (interval > 0 && now + 0.8 < nextFrameAt) return;
@@ -1095,10 +1104,7 @@ async function boot() {
       }
     }
     if (input.hit('KeyM')) { if (mode === 'play') openMap(); else if (mode === 'map') setMode('play'); }
-    if (input.hit('Escape')) {
-      if (mode === 'play') setMode('pause');
-      else if (mode === 'instrument') { sound.say(null); setMode('play'); }
-    }
+    if (input.hit('Escape') && mode === 'play') setMode('pause');
 
     // Интерфейс.
     const fov = zoom ? 20 : 70;

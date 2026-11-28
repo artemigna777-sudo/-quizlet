@@ -51,8 +51,8 @@ export class Instruments {
   constructor(private sound: Sound, back: () => void) {
     get('instrumentBack').onclick = back;
     const pad = get<HTMLButtonElement>('knockTap');
-    pad.onpointerdown = (e) => { if (e.isPrimary && e.button === 0) { e.preventDefault(); this.tap(); } };
-    pad.onclick = (e) => { if (e.detail === 0) this.tap(); };
+    pad.onpointerdown = (e) => { if (e.isPrimary && e.button === 0) { e.preventDefault(); this.tap(e); } };
+    pad.onclick = (e) => { if (e.detail === 0) this.tap(e); };
     get('knockDemo').onclick = () => {
       this.clearTaps('Слушай: два близких удара, затем пауза.');
       this.sound.knock(KNOCK_PATTERN, true);
@@ -210,11 +210,13 @@ export class Instruments {
   }
 
   private clearTaps(message: string) { this.taps.length = 0; this.status.textContent = message; }
-  private tap() {
+  private tap(e: Event) {
     if (this.current !== 'knocker') return;
-    const now = performance.now(), count = this.taps.length;
+    const arrived = performance.now(), count = this.taps.length;
+    const occurred = e.timeStamp > performance.timeOrigin ? e.timeStamp - performance.timeOrigin : e.timeStamp;
+    const now = occurred > 0 ? Math.min(occurred, arrived) : arrived;
     this.sound.knock([0]);
-    this.lastTap = now;
+    this.lastTap = arrived;
     if (count && !knockFits(count - 1, now - this.taps[count - 1])) {
       this.clearTaps('Ритм сбился. Начни с первого удара.');
       return;
