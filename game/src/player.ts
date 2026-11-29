@@ -57,7 +57,7 @@ export class Player {
 
   /** Тень от фонарика (режим «высокое качество»). */
   setShadows(on: boolean) { this.flash.castShadow = on; this.flash.shadow.mapSize.set(512, 512); this.flash.shadow.bias = -0.002; this.flash.shadow.radius = 1.8; this.flash.shadow.camera.near = 0.3; }
-  showFlash(on: boolean) { this.flash.visible = on; }
+  showFlash(on: boolean) { this.flash.visible = on && this.flashlightOn; }
 
   /** Направление взгляда по земле. */
   forward(): Vec2 { return { x: -Math.sin(this.yaw), z: -Math.cos(this.yaw) }; }

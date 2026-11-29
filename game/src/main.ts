@@ -9,7 +9,7 @@ import { CFG, type Vec2 } from './config';
 import { ROUTE_BUS, busContains, busHeight } from './depot-bus';
 import { Dog } from './dog';
 import { canvasTex } from './gfx';
-import { HeroBody } from './hero';
+import { FIRST_PERSON_LAYER, HeroBody } from './hero';
 import { buildHomes, type Spot } from './homes';
 import { HOUSE12, HOUSE12_ID, TAPE_LINE, house12Objective, house12SpotVisible, readHouse12Progress } from './house12';
 import { Input } from './input';
@@ -19,10 +19,11 @@ import { animateMemories, buildMemories, type Memory } from './memories';
 import { propVisibility } from './models';
 import { drawNotebook } from './notebook';
 import { buildPlaces } from './places';
-import { loadPeople } from './people';
+import { loadPeople, type Actor } from './people';
 import { photoCanvas } from './photos';
 import { Player } from './player';
 import { RenderQuality } from './render-quality';
+import { ScareClock } from './scare-clock';
 import { SceneFinish } from './scene-finish';
 import { Shooter } from './shooter';
 import { buildSeasonWorld } from './season2-world';
@@ -36,6 +37,7 @@ import { AREA, buildWorld, inArea } from './world';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const changeText = (id: string, text: string) => { const node = $(id); if (node.textContent !== text) node.textContent = text; };
+const setHidden = (id: string, hidden: boolean) => { const node = $(id); if (node.hasAttribute('hidden') !== hidden) node.toggleAttribute('hidden', hidden); };
 const REPLAY_KEY = `${CFG.saveKey}:season2-replay`;
 const replaying = new URLSearchParams(location.search).get('replay') === '2';
 const saveKey = replaying ? REPLAY_KEY : CFG.saveKey;
@@ -60,7 +62,7 @@ function loadSave(key = saveKey): Save {
     const v = JSON.parse(raw ?? '{}');
     const taken = strs(v.taken).filter((id) => itemOf(id));
     return {
-      found: strs(v.found), taken, hold: typeof v.hold === 'string' && taken.includes(v.hold) ? v.hold : null, loot: strs(v.loot),
+      found: strs(v.found), taken, hold: typeof v.hold === 'string' && taken.includes(v.hold) ? v.hold : null, loot: strs(v.loot).filter((id) => !id.startsWith('drop:')),
       food: num(v.food, 0, 99), water: num(v.water, 0, 99), ammo: num(v.ammo, 0), axe: v.axe === true, gun: v.gun === true,
       vit: { hp: Math.max(20, num(v.vit?.hp, 100, 100)), food: num(v.vit?.food, 80, 100), water: num(v.vit?.water, 75, 100) }, tod: num(v.tod, SURV.startTime, 0.9999),
       parts: num(v.parts, 0, 99), axeLvl: num(v.axeLvl, 0, 1), gunLvl: num(v.gunLvl, 0, 1), intro: v.intro === true, nightSeen: v.nightSeen === true, free: v.free === true, met: v.met === true, zstage: num(v.zstage, 0, 4), nights: num(v.nights, 0, 99), chapter2: readHouse12Progress(v.chapter2), season: readSeasonProgress(v.season),
@@ -158,6 +160,18 @@ async function boot() {
   const dogShadow = world.contactShadow(.77, 1.32), zoyaShadow = world.contactShadow(.77, .77);
   world.boxes.push({ minX: -7.65, maxX: -7.15, minZ: 9.35, maxZ: 9.85 });
   const spots: Spot[] = [...homes.spots, ...places.spots, ...apartments.spots, ...seasonWorld.spots, { id: 'talk:zoya', kind: 'talk', room: 'A', at: { x: -7.4, z: 9.6 }, title: 'Тётя Зоя', text: '', mesh: null }];
+  const spotCells = new Map<string, Spot[]>();
+  const spotCell = (v: number) => Math.floor(v / 4);
+  for (const item of spots) {
+    for (let x = spotCell(item.at.x - 1.9); x <= spotCell(item.at.x + 1.9); x++) {
+      for (let z = spotCell(item.at.z - 1.9); z <= spotCell(item.at.z + 1.9); z++) {
+        const key = `${x},${z}`;
+        const cell = spotCells.get(key) ?? [];
+        cell.push(item);
+        spotCells.set(key, cell);
+      }
+    }
+  }
   startBtn.textContent = st.intro || st.free ? 'ПРОДОЛЖИТЬ' : 'ИГРАТЬ';
   startBtn.disabled = false;
   HOMES.filter((h) => revealed(st, h.id)).forEach((h) => homes.reveal(h.id));
@@ -191,7 +205,8 @@ async function boot() {
   let flashT = 0;
   let hitT = 0;
   let toastT = 0;
-  let peek: { t: number; home: 'tema' } | null = null;
+  let peek: { t: number; home: 'tema'; view: ReturnType<typeof homes.peekView> } | null = null;
+  let binoOn = false;
   let nightTold = false;
   let hungerTold = 0;
   let growlT = 0;
@@ -201,8 +216,14 @@ async function boot() {
   let dispatchWatch = false;
   let depotScared = false;
   let depotCue = 0;
-  let fearShot: { enemy: ReturnType<Enemies['startle']>; from: Vec2; to: Vec2; time: number; light: THREE.PointLight } | null = null;
+  let fearShot: { actor: Actor; enemy?: ReturnType<Enemies['startle']>; from: Vec2; to: Vec2; time: number } | null = null;
+  const scareClock = new ScareClock();
+  const apparition = makePerson('clown');
+  apparition.root.name = 'Уличное видение';
+  apparition.root.scale.setScalar(1.14);
+  apparition.root.visible = false;
   let drops = 0;
+  const trophies: Spot[] = [];
   let edgeT = -99;
   let heartT = 0;
   let wasNight = false;
@@ -229,7 +250,7 @@ async function boot() {
     if (!m.isMesh) return;
     const materials = Array.isArray(m.material) ? m.material : [m.material];
     if (materials.some((mat) => !mat.transparent && !(mat instanceof THREE.MeshBasicMaterial) && !(mat instanceof THREE.ShaderMaterial))) {
-      m.castShadow = o.userData.castShadow !== false && (o.parent !== world.scene || o.position.y > .12);
+      m.castShadow = o.userData.castShadow !== false && (m.castShadow || o.parent !== world.scene || o.position.y > .12);
       m.receiveShadow = true;
     }
   });
@@ -302,6 +323,7 @@ async function boot() {
   const setMode = (m: Mode) => {
     if (mode === 'instrument' && m !== 'instrument') instruments.close();
     mode = m;
+    if (m !== 'play') binoOn = false;
     drawOnce = true;
     adaptive.resetWindow();
     document.body.classList.toggle('cine', m === 'cine');
@@ -421,7 +443,8 @@ async function boot() {
     b.addEventListener('touchend', () => input.hold(code, false));
     b.addEventListener('touchcancel', () => input.hold(code, false));
   };
-  holdBtn('bHand', 'held:hand'); holdBtn('bFire', 'held:fire'); holdBtn('bBino', 'KeyV');
+  holdBtn('bHand', 'held:hand'); holdBtn('bFire', 'held:fire');
+  $('bBino').onclick = () => { if (mode === 'play' && st.hold === 'bino') binoOn = !binoOn; };
   canvas.addEventListener('click', () => { if (mode === 'play') input.lock(); });
   document.addEventListener('pointerlockchange', () => { if (!document.pointerLockElement && mode === 'play' && !input.touch) setMode('pause'); });
   const persistOnExit = () => {
@@ -723,6 +746,22 @@ async function boot() {
 
   const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
   const stingerFace = new THREE.Vector3();
+  const scareLight = new THREE.PointLight(0xe0c6a5, 9, 4.1);
+  const beginScare = (actor: Actor, from: Vec2, to: Vec2, enemy?: ReturnType<Enemies['startle']>) => {
+    const p = player.pos;
+    const root = actor.root;
+    if (!root.parent) world.scene.add(root);
+    root.visible = true;
+    root.position.set(from.x, busHeight(from), from.z);
+    root.rotation.y = Math.atan2(p.x - from.x, p.z - from.z);
+    actor.play('scream', { speed: 2.25, fade: 0, once: true });
+    actor.update(.14);
+    const face = player.forward();
+    scareLight.position.set(p.x + face.x * .47, player.floor + 1.81, p.z + face.z * .47);
+    world.scene.add(scareLight);
+    fearShot = { actor, enemy, from, to, time: 0 };
+    setMode('scare');
+  };
   const approachClown = (dt: number, fwd: Vec2) => {
     if (depotScared || !seasonActive() || st.season.step !== 'office') {
       if (depotCue) { depotCue = 0; sound.quietRoom(false); }
@@ -753,37 +792,47 @@ async function boot() {
     if (!looking) { sound.quietRoom(false); return false; }
     const distanceAfter = Math.max(1.48, distance - 1.45);
     const end = { x: p.x + (front.x - p.x) * distanceAfter / distance, z: p.z + (front.z - p.z) * distanceAfter / distance };
-    const light = new THREE.PointLight(0xe0c6a5, 9, 4.1);
-    light.position.set(p.x + .25, player.floor + 1.81, p.z - .47);
-    world.scene.add(light);
-    enemy.mesh.rotation.y = Math.atan2(p.x - front.x, p.z - front.z);
-    enemy.actor.play('scream', { speed: 2.25, fade: 0 });
-    enemy.actor.update(.14);
-    fearShot = { enemy, from: front, to: end, time: 0, light };
-    setMode('scare');
+    beginScare(enemy.actor, front, end, enemy);
+    return true;
+  };
+  const streetScare = (fwd: Vec2) => {
+    const p = player.pos;
+    const from = { x: p.x + fwd.x * 3.55, z: p.z + fwd.z * 3.55 };
+    if ((!st.free && !inArea(from, 1)) || !clearWalk(p, from, .29, world.boxes)) return false;
+    const to = { x: p.x + fwd.x * 1.37, z: p.z + fwd.z * 1.37 };
+    sound.quietRoom(true);
+    sound.scareImpact();
+    sound.scream(.5, .71);
+    beginScare(apparition, from, to);
     return true;
   };
 
   const updateScare = (dt: number) => {
     if (!fearShot) return;
-    const { enemy, from, to, light } = fearShot;
+    const { actor, enemy, from, to } = fearShot;
     fearShot.time += dt;
-    const k = Math.min(1, fearShot.time / .22), drift = 1 - (1 - k) ** 3;
-    enemy.pos = { x: THREE.MathUtils.lerp(from.x, to.x, drift), z: THREE.MathUtils.lerp(from.z, to.z, drift) };
-    enemy.mesh.position.set(enemy.pos.x, busHeight(enemy.pos), enemy.pos.z);
-    enemy.actor.update(dt);
-    const head = enemy.mesh.getObjectByName('mixamorigHead');
+    const k = Math.min(1, fearShot.time / (enemy ? .22 : .15)), drift = 1 - (1 - k) ** 3;
+    const at = { x: THREE.MathUtils.lerp(from.x, to.x, drift), z: THREE.MathUtils.lerp(from.z, to.z, drift) };
+    const floor = busHeight(at);
+    if (enemy) enemy.pos = at;
+    actor.root.position.set(at.x, floor, at.z);
+    actor.update(dt);
+    const head = actor.root.getObjectByName('mixamorigHead');
     if (head) head.getWorldPosition(stingerFace);
-    else stingerFace.set(enemy.pos.x, 1.78, enemy.pos.z);
+    else stingerFace.set(at.x, floor + 1.78, at.z);
     stingerFace.y += .095;
     player.camera.lookAt(stingerFace);
     if (!reduceMotion.matches) player.camera.rotateZ(Math.sin(fearShot.time * 30) * .034 * (1 - Math.min(1, fearShot.time / .52)));
-    if (fearShot.time >= .55) {
-      light.removeFromParent();
+    if (fearShot.time >= (enemy ? .55 : .52)) {
+      scareLight.removeFromParent();
       fearShot = null;
       sound.quietRoom(false);
-      enemy.scream = .38;
-      enemy.cool = .60;
+      if (enemy) { enemy.scream = .38; enemy.cool = .60; }
+      else {
+        actor.root.visible = false;
+        actor.root.removeFromParent();
+        player.camera.rotation.set(player.pitch, player.yaw, 0);
+      }
       setMode('play');
     }
   };
@@ -791,9 +840,12 @@ async function boot() {
   /** Что рядом и перед глазами: записка, вещь, припасы или стёртая дверь. */
   const spotNear = (): Spot | null => {
     const f = player.forward();
+    const base = player.pos;
+    const candidates = spotCells.get(`${spotCell(base.x)},${spotCell(base.z)}`);
+    if (!candidates) return null;
     const nextSeasonSpot = seasonActive() ? seasonTarget(st.season) : null;
     let best: Spot | null = null, bd = 1.9;
-    for (const s of spots) {
+    for (const s of candidates) {
       if (Math.abs((s.elevation ?? 0) - player.floor) > 0.42) continue;
       const house12Spot = s.id.startsWith('chapter2:');
       const workshopSpot = s.id.startsWith('workshop:');
@@ -838,7 +890,7 @@ async function boot() {
     if (s.kind === 'tape') return 'взять кассету';
     if (s.kind === 'deck') return st.chapter2 === HOUSE12.tape ? 'вставить кассету' : 'осмотреть магнитофон';
     if (s.kind === 'pipe') return 'подойти к трубе и постучать';
-    if (s.kind === 'loot') return `взять: ${s.title}`;
+    if (s.kind === 'loot' || s.kind === 'drop') return `взять: ${s.title}`;
     if (s.kind === 'bed') return 'переждать ночь';
     if (s.kind === 'talk') return 'поговорить с Зоей';
     if (s.kind === 'bench') return 'верстак: улучшить оружие';
@@ -924,10 +976,16 @@ async function boot() {
       toast(axe ? 'Топор заточен и насажен заново: бьёт в полтора раза сильнее.' : 'Автомат вычищен и смазан: бьёт сильнее.', 5);
       return;
     }
-    if (s.kind === 'loot') {
-      if (s.mesh) s.mesh.visible = false;
+    if (s.kind === 'loot' || s.kind === 'drop') {
+      const dropped = s.kind === 'drop';
+      if (dropped) {
+        const index = trophies.indexOf(s);
+        if (index < 0) return;
+        trophies.splice(index, 1);
+        s.mesh?.removeFromParent();
+      } else if (s.mesh) s.mesh.visible = false;
       const k = s.loot!;
-      const loot = [...st.loot, s.id];
+      const loot = dropped ? st.loot : [...st.loot, s.id];
       if (k === 'food') commit({ loot, food: st.food + 1 });
       else if (k === 'water') commit({ loot, water: st.water + 1 });
       else if (k === 'ammo') { arms.ammo += 15; commit({ loot }); }
@@ -956,10 +1014,8 @@ async function boot() {
     }
     if (st.hold === 'bino') {
       // Сквозь помехи в бинокль видно комнату такой, какой её помнил хозяин.
-      player.yaw = Math.atan2(-(s.at.x - player.pos.x), -(s.at.z - player.pos.z));
-      player.pitch = -0.05;
       homes.reveal(s.home!);
-      peek = { t: 3, home: 'tema' };
+      peek = { t: 3, home: 'tema', view: homes.peekView('tema') };
       setMode('peek');
       sound.sting();
       return;
@@ -968,6 +1024,16 @@ async function boot() {
   };
 
   const clock = new THREE.Clock();
+  const viewCone = new THREE.Frustum(), viewMatrix = new THREE.Matrix4();
+  const actorBound = new THREE.Sphere(new THREE.Vector3(), 2.5);
+  const drawActor = (actor: Actor, at = actor.root.position) => {
+    actorBound.center.copy(at);
+    actorBound.center.y += 1.2;
+    // Схема движения и коллизии живут отдельно от видимости меша.
+    const visible = high || viewCone.intersectsSphere(actorBound);
+    actor.root.children[0].visible = visible;
+    return visible;
+  };
   let t = 0;
   let nextFrameAt = 0;
   let nextShadowAt = 0;
@@ -1128,8 +1194,8 @@ async function boot() {
         if (Math.random() < 0.45) {
           // Иногда от копии остаётся то, что было у человека, из которого её слепили.
           const kind = arms.hasGun && Math.random() < 0.5 ? 'ammo' : Math.random() < 0.5 ? 'food' : 'water';
-          const s = places.drop(`drop:${++drops}`, kind, p, busHeight(p));
-          spots.push(s);
+          const at = resolveCircle(p, .45, world.boxes);
+          trophies.push(places.drop(`drop:${++drops}`, kind, at, busHeight(at)));
         }
       }
       if (night && !st.nightSeen && !noCine && !cine.active) { st.nightSeen = true; playNight(); }
@@ -1144,6 +1210,12 @@ async function boot() {
       if (pressure >= 1) die('ТЕБЯ СТЁРЛИ', 'Рядом не было никого, кто тебя помнит. Держись ближе к Тузику.');
       else if (st.vit.hp <= 0) die('ТЕБЯ НЕ СТАЛО', tick.damage ? 'Уйди за угол и затаись, чтобы сбить преследование. Оставь немного сил на рывок.' : 'Без еды и воды долго не протянуть. Ищи припасы в домах и в магазине.');
 
+      if (mode === 'play') {
+        const closeDrop = trophies.find((drop) => Math.abs((drop.elevation ?? 0) - player.floor) < .4
+          && Math.hypot(drop.at.x - player.pos.x, drop.at.z - player.pos.z) < .88
+          && clearWalk(player.pos, drop.at, .02, apartments.collision(player.pos, player.floor)));
+        if (closeDrop) useSpot(closeDrop);
+      }
       near = player.floor > 0.5 ? null : memories.find((m) => !m.found && Math.hypot(m.at.x - player.pos.x, m.at.z - player.pos.z) < 2.2) ?? null;
       spot = spotNear();
       climbTarget = st.free ? apartments.traverse(player.pos, player.floor, fwd) : null;
@@ -1157,9 +1229,12 @@ async function boot() {
           setMode('climb');
         }
         else if (spot) useSpot(spot);
-        else if (canPetDog()) { dog.pet(); toast('Ты гладишь Тузика. Он на секунду забывает бояться города.', 3); }
+        else if (canPetDog()) dog.pet();
       }
-      zoom = st.hold === 'bino' && input.zoom;
+      zoom = mode === 'play' && st.hold === 'bino' && (input.zoom || binoOn);
+      scareClock.step(Math.min(raw, .14), mode === 'play' && player.moving && st.met && (st.free || st.nightSeen)
+        && !siege && !indoors && player.floor < .2 && !zoom && Math.abs(player.pitch) < .42 && !tick.near
+        && !near && !spot && !climbTarget && !sound.speaking && !player.readingPalm, () => streetScare(fwd));
 
       if (!st.free && playT > 4 && playT - dt <= 4) toast(input.touch ? 'Зажми ✋ — посмотри на ладонь.' : 'Зажми Q — посмотри на ладонь.', 4.5);
       if (!st.free && playT > 10 && playT - dt <= 10) toast('Тузик что-то чует. Иди за ним.', 5);
@@ -1191,18 +1266,20 @@ async function boot() {
           setMode('play');
         }
       }
-      if (mode === 'peek' && peek) {
-        zoom = true;
-        player.update(dt, input, { x: Math.sin(t * 1.3) * 0.6, y: Math.cos(t * 1.7) * 0.4 }, world.boxes, world.half, true);
-        peek.t -= dt;
-        if (peek.t <= 0) { const h = peek.home; peek = null; finishReveal(h); }
-      }
     }
     if (input.hit('KeyM')) { if (mode === 'play') openMap(); else if (mode === 'map') setMode('play'); }
     if (input.hit('Escape') && mode === 'play') setMode('pause');
+    if (mode === 'peek' && peek) {
+      const { from, to } = peek.view;
+      player.camera.position.set(from.x, 1.6, from.z);
+      player.camera.lookAt(to.x, 1.39, to.z);
+      peek.t -= Math.min(raw, .18);
+      zoom = true;
+      if (peek.t <= 0) { const home = peek.home; peek = null; finishReveal(home); zoom = false; }
+    } else if (mode !== 'play') zoom = false;
 
     // Интерфейс.
-    const fov = zoom ? 20 : 70;
+    const fov = mode === 'peek' ? 38 : zoom ? 24 : 70;
     if (Math.abs(player.camera.fov - fov) > 0.1) { player.camera.fov += (fov - player.camera.fov) * Math.min(1, dt * 14); player.camera.updateProjectionMatrix(); }
     // Цель — одной строкой сверху.
     const holdIt = st.hold ? itemOf(st.hold) : null, nextHome = yardGoal(st);
@@ -1213,13 +1290,16 @@ async function boot() {
             : nextHome ? `Найди вещь в доме ${homeOf(nextHome).num}`
               : allFound() ? (arms.hasAxe ? 'Поговори с Зоей' : 'Возьми топор в пне во дворе') : 'Осмотри двор: Тузик что-то чует';
     if (goalNow !== goalText) { goalText = goalNow; $('goal').textContent = goalNow; }
-    $('binoMask').style.opacity = zoom ? '1' : '0';
+    setHidden('binoMask', !zoom);
+    const binoButton = $('bBino');
+    if (binoButton.getAttribute('aria-pressed') !== String(zoom)) binoButton.setAttribute('aria-pressed', String(zoom));
+    if (zoom) player.camera.layers.disable(FIRST_PERSON_LAYER); else player.camera.layers.enable(FIRST_PERSON_LAYER);
     const nearDog = mode === 'play' && !near && !spot && !climbTarget && canPetDog();
     const label = mode !== 'play' ? '' : near ? `взять: ${near.title.toLowerCase()}` : climbTarget?.label ?? (spot ? spotLabel(spot) : nearDog ? 'погладить Тузика' : '');
-    $('prompt').style.display = label ? 'block' : 'none';
-    changeText('promptText', label ? (input.touch ? label : `E — ${label}`) : '');
+    setHidden('prompt', input.touch || !label);
+    if (!input.touch) changeText('prompt', label ? `E — ${label}` : '');
     $('bAct').style.display = label && input.touch ? 'flex' : 'none';
-    changeText('bAct', climbTarget ? 'ЛЕЗТЬ' : nearDog ? 'ГЛАДИТЬ' : near || spot?.kind === 'item' || spot?.kind === 'loot' || spot?.kind === 'tape' ? 'ВЗЯТЬ' : spot?.kind === 'note' ? 'ЧИТАТЬ' : spot?.kind === 'deck' ? 'ПЛЁНКА' : spot?.kind === 'pipe' ? 'СТУК' : spot?.kind === 'season' ? 'ДЕЙСТВИЕ' : 'ДВЕРЬ');
+    changeText('bAct', climbTarget ? 'ЛЕЗТЬ' : nearDog ? 'ГЛАДИТЬ' : near || spot?.kind === 'item' || spot?.kind === 'loot' || spot?.kind === 'tape' ? 'ВЗЯТЬ' : spot?.kind === 'note' ? 'ЧИТАТЬ' : spot?.kind === 'deck' ? 'ПЛЁНКА' : spot?.kind === 'pipe' ? 'СТУК' : spot?.kind === 'season' ? 'ДЕЙСТВИЕ' : spot?.kind === 'bus-door' ? 'РЫЧАГ' : 'ДВЕРЬ');
     if (flashT > 0) flashT = Math.max(0, flashT - dt * 1.2);
     $('flash').style.opacity = String(flashT);
     if (hitT > 0) hitT = Math.max(0, hitT - dt * 2);
@@ -1247,7 +1327,12 @@ async function boot() {
     animateMemories(memories, t);
     world.setTime(st.tod);
     cine.update(raw);
-    const cameraPosition = cine.active ? cine.cam.position : player.camera.position;
+    const camera = cine.active ? cine.cam : player.camera;
+    const cameraPosition = camera.position;
+    if (!high) {
+      camera.updateWorldMatrix(true, false);
+      viewCone.setFromProjectionMatrix(viewMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    }
     world.update(t, cameraPosition);
     updateProps(cameraPosition, !high);
     seasonWorld.update(cameraPosition, high);
@@ -1268,13 +1353,14 @@ async function boot() {
     zoyaShadow.position.set(zp.x, groundShade(zp.x, zp.z, zp.y), zp.z);
     arms.show(!cine.active && (mode === 'play' || mode === 'peek') && !player.readingPalm);
     player.showFlash(!cine.active);
-    zoya.update(dt);
-    if (shooter.mesh.visible) shooterBody.update(dt);
+    if (drawActor(zoya)) zoya.update(dt);
+    if (shooter.mesh.visible && drawActor(shooterBody, shooter.mesh.position)) shooterBody.update(dt);
+    for (const enemy of enemies.list) drawActor(enemy.actor);
     if (high && (drawOnce || now >= nextShadowAt)) {
       renderer.shadowMap.needsUpdate = true;
       nextShadowAt = now + (input.touch ? 100 : 64);
     }
-    finish.render(world.scene, cine.active ? cine.cam : player.camera);
+    finish.render(world.scene, camera);
     drawOnce = false;
   };
   player.update(0, input, { x: 0, y: 0 }, world.boxes, world.half, true);
@@ -1283,7 +1369,7 @@ async function boot() {
 
   // Для проверок и отладки.
   (window as unknown as Record<string, unknown>).__game = {
-    player, hero, dog, world, shooter, homes, enemies, arms, apartments, ballistics, seasonWorld, effort,
+    player, hero, dog, world, shooter, homes, enemies, arms, apartments, ballistics, seasonWorld, effort, scareClock,
     get mode() { return mode; }, get pressure() { return pressure; }, get found() { return found; },
     get st() { return st; }, get spot() { return spot; },
     setTime(v: number) { st.tod = v; }, setVit(v: Partial<Vitals>) { st.vit = { ...st.vit, ...v }; },

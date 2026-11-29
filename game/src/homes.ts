@@ -16,13 +16,14 @@ import type { SurfaceMaterials } from './surface-materials';
 import { paintedBlocks, plankFloor } from './surfaces';
 
 export interface Spot {
-  id: string; kind: 'note' | 'item' | 'gate' | 'loot' | 'bed' | 'bench' | 'talk' | 'tape' | 'deck' | 'pipe' | 'season' | 'bus-door'; home?: HomeId; room: Room; at: Vec2;
+  id: string; kind: 'note' | 'item' | 'gate' | 'loot' | 'drop' | 'bed' | 'bench' | 'talk' | 'tape' | 'deck' | 'pipe' | 'season' | 'bus-door'; home?: HomeId; room: Room; at: Vec2;
   title: string; text: string; mesh: THREE.Object3D | null; loot?: LootKind; photo?: string; elevation?: number;
 }
 export interface Homes {
   spots: Spot[];
   /** Точка перед входной дверью — туда ведёт пёс. */
   door(home: HomeId): Vec2;
+  peekView(home: HomeId): { from: Vec2; to: Vec2 };
   reveal(home: HomeId): void;
   hideItem(id: string): void;
   /** В каком доме стоит точка (null — на улице). */
@@ -654,6 +655,10 @@ export async function buildHomes(scene: THREE.Scene, boxes: Box[], ballistics: B
   return {
     spots,
     door: (home) => doors.get(home)!,
+    peekView(home) {
+      const { x, z, s } = SITE[home];
+      return { from: { x: x + s * 2.1, z: z + s * .14 }, to: { x: x + s * 1.51, z: z - s * 3.26 } };
+    },
     reveal(home) {
       const gt = gates.get(home)!;
       if (!gt.mesh.parent) return;

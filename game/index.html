@@ -28,8 +28,7 @@ html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:syste
 #erase i{display:block;height:10px;border-radius:6px;background:rgba(255,255,255,.15);overflow:hidden}
 #erase i b{display:block;height:100%;width:0;background:linear-gradient(90deg,#4fd1ff,#fff)}
 #toast{position:fixed;left:16px;right:16px;top:20%;text-align:center;font-size:20px;font-weight:700;line-height:1.3;text-shadow:0 2px 0 #000,0 0 12px #000;opacity:0;transition:opacity .4s;pointer-events:none}
-#prompt{position:fixed;left:0;right:0;bottom:calc(env(safe-area-inset-bottom) + 90px);text-align:center;font-size:18px;font-weight:700;text-shadow:0 2px 0 #000;display:none;pointer-events:none}
-#prompt b{display:inline-block;padding:6px 14px;border-radius:10px;background:#ff7a2e;color:#111}
+#prompt{position:fixed;left:calc(env(safe-area-inset-left) + 18px);bottom:calc(env(safe-area-inset-bottom) + 18px);font:650 14px/1.25 system-ui;pointer-events:none;max-width:min(38vw,360px);padding:7px 11px;border-radius:8px;color:#ffe6d2;background:#151319de;border:1px solid #efa67654}
 .btn{position:fixed;width:64px;height:64px;border-radius:50%;border:2px solid rgba(255,255,255,.35);background:rgba(14,15,19,.55);color:#fff;font-size:28px;display:none;align-items:center;justify-content:center;padding:0}
 .touch .btn{display:flex}
 .btn{width:56px;height:56px;font-size:24px}
@@ -41,6 +40,7 @@ html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:syste
 #bEat{right:calc(env(safe-area-inset-right) + 22px);top:calc(env(safe-area-inset-top) + 64px)}
 #bDrink{right:calc(env(safe-area-inset-right) + 86px);top:calc(env(safe-area-inset-top) + 64px)}
 #bBino{right:calc(env(safe-area-inset-right) + 240px);bottom:calc(env(safe-area-inset-bottom) + 18px)}
+#bBino[aria-pressed="true"]{background:#334d42;border-color:#a1c9a3}
 #bAct{right:calc(env(safe-area-inset-right) + 104px);bottom:calc(env(safe-area-inset-bottom) + 96px);background:#ff7a2e;color:#111;font-family:Russo,sans-serif;font-size:14px;width:80px;height:80px;display:none}
 #bMap{left:calc(env(safe-area-inset-left) + 18px);top:calc(env(safe-area-inset-top) + 74px);font-size:25px}
 #bQuiet{left:calc(env(safe-area-inset-left) + 80px);top:calc(env(safe-area-inset-top) + 79px);width:49px;height:49px;font:700 12px system-ui}
@@ -61,7 +61,8 @@ html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:syste
 #effort b{display:block;width:100%;height:100%;background:#a8bd74}
 #effort.winded b{background:#d88e5a}
 #hit{position:fixed;inset:0;pointer-events:none;opacity:0;background:radial-gradient(ellipse at 50% 50%,rgba(140,0,0,0) 40%,rgba(150,10,10,.85) 100%)}
-#binoMask{position:fixed;inset:0;pointer-events:none;opacity:0;transition:opacity .15s;background:radial-gradient(circle at 34% 50%,rgba(0,0,0,0) 0 27vh,#000 28vh),radial-gradient(circle at 66% 50%,rgba(0,0,0,0) 0 27vh,#000 28vh);background-blend-mode:darken;mix-blend-mode:multiply}
+#binoMask{position:fixed;inset:0;width:100%;height:100%;pointer-events:none}
+#binoMask[hidden]{display:none}
 #cine{position:fixed;inset:0;z-index:5;display:none;pointer-events:none}
 #cine.on{display:block}
 #cine i{position:absolute;left:0;right:0;height:11vh;background:#000}
@@ -110,7 +111,7 @@ html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:syste
 #flash{position:fixed;inset:0;pointer-events:none;opacity:0;background:#fff3dc}
 #toast{white-space:pre-line}
 .go:disabled{opacity:.5}
-.touch #prompt{bottom:auto;top:34%}
+.touch #prompt{display:none}
 #erased{background:#d9dde6;color:#111}
 #erased h1{color:#111}
 #erased p{color:#333}
@@ -138,11 +139,13 @@ html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:syste
     <div id="effort" role="meter" aria-label="Выносливость" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100"><span>СИЛЫ</span><i><b id="barEffort"></b></i></div>
     <div id="erase"><span>СТИРАНИЕ</span><i><b id="eraseBar"></b></i></div></div>
 </div>
-<div id="binoMask"></div>
+<svg id="binoMask" viewBox="0 0 200 100" preserveAspectRatio="xMidYMid slice" aria-hidden="true" hidden>
+  <path fill="#050709" fill-rule="evenodd" d="M-500-500H700V600H-500Z M100 18.775A40 40 0 1 0 100 81.225A40 40 0 1 0 100 18.775Z"/>
+</svg>
 <div id="hit"></div>
 <div id="goal"></div>
 <div id="toast"></div>
-<div id="prompt"><b id="promptText"></b></div>
+<div id="prompt" hidden></div>
 <div id="stick"><i></i></div>
 <button class="btn" id="bLight" aria-label="Фонарик">🔦</button>
 <button class="btn" id="bHand" aria-label="Ладонь">✋</button>
@@ -150,7 +153,7 @@ html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:syste
 <button class="btn" id="bSwap" aria-label="Сменить оружие">⇄</button>
 <button class="btn" id="bEat" aria-label="Поесть">🥫<sub id="bEatN">0</sub></button>
 <button class="btn" id="bDrink" aria-label="Попить">💧<sub id="bDrinkN">0</sub></button>
-<button class="btn" id="bBino" aria-label="Бинокль">🔭</button>
+<button class="btn" id="bBino" aria-label="Бинокль" aria-pressed="false">🔭</button>
 <button class="btn" id="bAct">ВЗЯТЬ</button>
 <button class="btn" id="bMap" aria-label="Открыть блокнот">📓</button>
 <button class="btn" id="bQuiet" aria-label="Присесть" aria-pressed="false">ТИХО</button>

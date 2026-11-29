@@ -7,6 +7,7 @@ export class Sound {
   private noiseBuffer!: AudioBuffer;
   private drone!: GainNode;
   private roomTone = 1;
+  private nightGain = 0;
   enabled = true;
 
   /** Запускается по первому касанию: так требуют браузеры. */
@@ -55,7 +56,12 @@ export class Sound {
   quietRoom(on: boolean) { this.roomTone = on ? .16 : 1; }
 
   /** Ночью — низкий гул; чем ближе опасность, тем он громче. */
-  setNight(k: number) { if (this.ctx) this.drone.gain.setTargetAtTime(this.enabled ? k * 0.2 : 0, this.ctx.currentTime, 0.8); }
+  setNight(k: number) {
+    const gain = this.enabled ? k * .2 : 0;
+    if (!this.ctx || gain === this.nightGain) return;
+    this.nightGain = gain;
+    this.drone.gain.setTargetAtTime(gain, this.ctx.currentTime, .8);
+  }
   heart() { this.tone(62, 38, 0.16, 0.5); setTimeout(() => this.tone(55, 34, 0.2, 0.35), 170); }
 
   private tone(freq: number, to: number, dur: number, gain: number, type: OscillatorType = 'sine', bus?: AudioNode, delay = 0) {
@@ -70,6 +76,7 @@ export class Sound {
     g.gain.setValueAtTime(gain, at);
     g.gain.exponentialRampToValueAtTime(0.001, at + dur);
     o.connect(g).connect(bus ?? this.world);
+    o.onended = () => { o.disconnect(); g.disconnect(); };
     o.start(at);
     o.stop(at + dur + 0.02);
   }
@@ -81,6 +88,7 @@ export class Sound {
   }
   // ───────── Голоса ─────────
   private voice: AudioBufferSourceNode | null = null;
+  get speaking() { return this.voice !== null; }
   private voiceRequest = 0;
   private clips = new Map<string, Promise<AudioBuffer>>();
   private radioHiss: { source: AudioBufferSourceNode; filter: BiquadFilterNode; gain: GainNode } | null = null;
@@ -189,7 +197,10 @@ export class Sound {
   dry() { this.tone(900, 700, 0.03, 0.1, 'square'); }
   thud() { this.tone(140, 50, 0.14, 0.4, 'square'); }
   pain() { this.tone(110, 60, 0.3, 0.35, 'sawtooth', this.master); }
-  scream() { this.tone(900, 1900, 0.9, 0.5, 'sawtooth', this.master); this.tone(1340, 2300, 0.9, 0.3, 'square', this.master); }
+  scream(duration = .9, gain = 1) {
+    this.tone(900, 1900, duration, .5 * gain, 'sawtooth', this.master);
+    this.tone(1340, 2300, duration, .3 * gain, 'square', this.master);
+  }
   scareImpact() {
     const ctx = this.ctx;
     if (!ctx || !this.enabled) return;

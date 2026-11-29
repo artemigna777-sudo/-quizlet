@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { filterSurface, lambert } from './gfx';
+import { filterSurface, freezeTransforms, lambert } from './gfx';
 
 export interface Proto { root: THREE.Group; size: THREE.Vector3 }
 const cache = new Map<string, Promise<Proto>>();
@@ -16,6 +16,7 @@ export function propVisibility(scene: THREE.Scene) {
   scene.traverse((root) => {
     if (typeof root.userData.propSize !== 'number') return;
     props.push({ detail: root.children[0], at: root.getWorldPosition(new THREE.Vector3()), size: root.userData.propSize, visible: true });
+    freezeTransforms(root);
   });
   const previous = new THREE.Vector3(Infinity, Infinity, Infinity);
   let lastBudget = false;

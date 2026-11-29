@@ -7,7 +7,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { APARTMENTS } from './apartments';
 import { CFG, type Vec2 } from './config';
 import { FACE_GLASS, type Facade, type GlassTile } from './facade';
-import { canvasTex, lambert } from './gfx';
+import { canvasTex, freezeTransforms, lambert } from './gfx';
 import { groundCover } from './ground-cover';
 import { rng, streetLines, type Box } from './logic';
 import { parkedCars } from './parked-car';
@@ -574,6 +574,23 @@ export function buildWorld(surfaces: SurfaceMaterials): World {
   wireGeo.setAttribute('position', new THREE.Float32BufferAttribute(wire, 3));
   scene.add(new THREE.LineSegments(wireGeo, new THREE.LineBasicMaterial({ color: 0x14141a })));
   const pool = [0, 1, 2].map(() => { const l = new THREE.PointLight(0xffe1b0, 0, 15, 1.4); scene.add(l); return l; });
+  const glowMap = canvasTex(64, 64, (ctx) => {
+    const halo = ctx.createRadialGradient(32, 32, 0, 32, 32, 31);
+    halo.addColorStop(0, 'rgba(255,229,183,.72)');
+    halo.addColorStop(.18, 'rgba(242,176,105,.31)');
+    halo.addColorStop(.62, 'rgba(203,127,66,.065)');
+    halo.addColorStop(1, 'rgba(157,94,52,0)');
+    ctx.fillStyle = halo; ctx.fillRect(0, 0, 64, 64);
+  });
+  const halos = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({
+    map: glowMap, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+  }), 6);
+  halos.count = 0;
+  halos.frustumCulled = false;
+  scene.add(halos);
+  const haloPose = new THREE.Object3D();
+  const haloDirection = new THREE.Vector3();
+  for (const { group } of blocks) freezeTransforms(group);
 
   // ───────── Небо ─────────
   const N = 320;
@@ -699,6 +716,20 @@ export function buildWorld(surfaces: SurfaceMaterials): World {
       p.visible = night && (!economy || i === 0);
       if (p.visible && it && it.d < 36 * 36) { p.position.set(it.l.lx, 4.2, it.l.lz); p.intensity = 22; } else p.intensity = 0;
     });
+    halos.count = 0;
+    for (let i = 0; i < Math.min(lit.length, 6); i++) {
+      const { l, d } = lit[i];
+      if (d > 44 * 44) break;
+      haloPose.position.set(l.lx, 4.44, l.lz);
+      haloDirection.subVectors(haloPose.position, cam).normalize();
+      haloPose.position.addScaledVector(haloDirection, -.19);
+      haloPose.lookAt(cam);
+      haloPose.scale.setScalar(1.6 + Math.min(1.6, Math.sqrt(d) * .032));
+      haloPose.updateMatrix();
+      halos.setMatrixAt(halos.count++, haloPose.matrix);
+    }
+    halos.visible = halos.count > 0;
+    if (halos.visible) halos.instanceMatrix.needsUpdate = true;
     const p = ashGeo.attributes.position.array as Float32Array;
     for (let i = 0; i < (economy ? Math.min(80, N) : N); i++) {
       p[i * 3] = cam.x + ((((base[i * 3] + Math.sin(t * 0.8 + i) * 0.3 - cam.x) % 24) + 36) % 24) - 12;

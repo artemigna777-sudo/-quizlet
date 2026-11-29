@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import type { Ballistics } from './ballistics';
 import type { Vec2 } from './config';
-import { canvasTex, lambert } from './gfx';
+import { canvasTex, freezeTransforms, lambert } from './gfx';
 import type { Spot } from './homes';
 import { rng, type Box } from './logic';
 import { LOOT_NAME, lootMesh, type LootKind } from './loot';
@@ -15,13 +15,25 @@ export async function buildPlaces(scene: THREE.Scene, boxes: Box[], lootSites: r
   const [shelf, table, crate, barrel, cash, rack, wet] = await Promise.all(['Shelf_01', 'painted_wooden_table', 'wooden_crate_02', 'barrel_03', 'CashRegister_01', 'steel_frame_shelves_01', 'WetFloorSign_01'].map(loadModel));
   const r = rng(555);
   const spots: Spot[] = [];
+  const markerGeo = new THREE.PlaneGeometry(.74, .74).rotateX(-Math.PI / 2);
+  const markerMat = new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, map: canvasTex(48, 48, (g) => {
+    const glow = g.createRadialGradient(24, 24, 0, 24, 24, 23);
+    glow.addColorStop(0, 'rgba(255,218,144,.28)');
+    glow.addColorStop(.55, 'rgba(255,223,157,.18)');
+    glow.addColorStop(1, 'rgba(199,156,85,0)');
+    g.fillStyle = glow; g.fillRect(0, 0, 48, 48);
+  }) });
   const solid = (x0: number, z0: number, x1: number, z1: number) => boxes.push({ minX: Math.min(x0, x1), maxX: Math.max(x0, x1), minZ: Math.min(z0, z1), maxZ: Math.max(z0, z1) });
-  const loot = (id: string, kind: LootKind, x: number, y: number, z: number, at: Vec2 = { x, z }, name = LOOT_NAME[kind]) => {
+  const lootModel = (kind: LootKind, x: number, y: number, z: number) => {
     const m = lootMesh(kind);
     m.position.set(x, y, z);
     m.rotation.y = r() * 6;
     restOn(m, y);
     scene.add(m);
+    return m;
+  };
+  const loot = (id: string, kind: LootKind, x: number, y: number, z: number, at: Vec2 = { x, z }, name = LOOT_NAME[kind]) => {
+    const m = lootModel(kind, x, y, z);
     spots.push({ id, kind: 'loot', room: 'A', at, title: name, text: '', mesh: m, loot: kind });
   };
 
@@ -55,6 +67,8 @@ export async function buildPlaces(scene: THREE.Scene, boxes: Box[], lootSites: r
   for (const z of [-3.5, 3.5]) { const w = new THREE.Mesh(new THREE.PlaneGeometry(3, 1.4), winMat); w.position.set(X0 + 0.12, 1.5, z); w.rotation.y = -Math.PI / 2; scene.add(w); ballistics.register(w, true); }
   const canMats = [0xb8322a, 0xd0a020, 0x3a7a4a, 0x2a5fa8, 0xc8c0b0].map((c) => lambert({ color: c }));
   const canGeo = new THREE.CylinderGeometry(0.05, 0.05, 0.1, 6);
+  const canRows = canMats.map(() => [] as THREE.Matrix4[]);
+  const shelfFrame = new THREE.Matrix4();
   const surfaces = shelfSurfaces(shelf.root);
   const shelfAt = (preferred: number) => surfaces.reduce((best, y) => Math.abs(y - preferred) < Math.abs(best - preferred) ? y : best, surfaces[0] ?? 0);
   const levels = [.07, .48, .88, 1.28, 1.68].map(shelfAt);
@@ -62,12 +76,26 @@ export async function buildPlaces(scene: THREE.Scene, boxes: Box[], lootSites: r
   const putShelf = (x: number, z: number, rot: number) => {
     const o = shelf.root.clone();
     o.position.set(x, F + .02, z); o.rotation.y = rot;
-    for (const y of levels) for (let i = 0; i < 7; i++) if (r() < 0.3) { const c = new THREE.Mesh(canGeo, canMats[Math.floor(r() * canMats.length)]); c.position.set((i / 6 - .5) * canSpan, y + .05, 0); o.add(c); }
+    shelfFrame.makeRotationY(rot).setPosition(x, F + .02, z);
+    for (const y of levels) for (let i = 0; i < 7; i++) if (r() < .3) {
+      const paint = Math.floor(r() * canMats.length);
+      canRows[paint].push(new THREE.Matrix4().makeTranslation((i / 6 - .5) * canSpan, y + .05, 0).premultiply(shelfFrame));
+    }
     scene.add(o);
     solid(x - 0.5, z - 0.16, x + 0.5, z + 0.16);
   };
   for (let i = 0; i < 5; i++) { putShelf(X0 + 3.4 + i * 2.1, Z0 + 0.42, 0); putShelf(X0 + 3.4 + i * 2.1, Z1 - 0.42, Math.PI); }
   for (let i = 0; i < 4; i++) { putShelf(X0 + 6 + i * 1.05, 0.16, 0); putShelf(X0 + 6 + i * 1.05, -0.16, Math.PI); }
+  for (const [paint, matrices] of canRows.entries()) {
+    if (!matrices.length) continue;
+    const cans = new THREE.InstancedMesh(canGeo, canMats[paint], matrices.length);
+    matrices.forEach((matrix, index) => cans.setMatrixAt(index, matrix));
+    cans.instanceMatrix.needsUpdate = true;
+    cans.computeBoundingSphere();
+    cans.castShadow = true;
+    scene.add(cans);
+    freezeTransforms(cans);
+  }
   const counter = table.root.clone();
   counter.position.set(X0 + 2.2, F + .02, 3.4); counter.rotation.y = Math.PI / 2;
   scene.add(counter);
@@ -128,6 +156,13 @@ export async function buildPlaces(scene: THREE.Scene, boxes: Box[], lootSites: r
   return {
     spots, bulletBoxes,
     inside: (p) => p.x > X0 && p.x < X1 && p.z > Z0 && p.z < Z1,
-    drop(id, kind, at, floor = 0) { loot(id, kind, at.x, Math.max(.05, floor), at.z); return spots.pop()!; },
+    drop(id, kind, at, floor = 0) {
+      const base = Math.max(.055, floor + .006);
+      const mesh = lootModel(kind, at.x, base, at.z);
+      const marker = new THREE.Mesh(markerGeo, markerMat);
+      marker.position.y = base + .023 - mesh.position.y;
+      mesh.add(marker);
+      return { id, kind: 'drop', room: 'A', at, elevation: floor, title: LOOT_NAME[kind], text: '', mesh, loot: kind };
+    },
   };
 }

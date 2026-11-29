@@ -3,6 +3,15 @@ import * as THREE from 'three';
 
 export const lambert = (o: THREE.MeshLambertMaterialParameters) => new THREE.MeshLambertMaterial(o);
 
+/** Здания и неподвижные модели уже стоят на местах, пересчитывать их матрицы каждый кадр незачем. */
+export function freezeTransforms(root: THREE.Object3D) {
+  root.updateWorldMatrix(true, true);
+  root.traverse((object) => {
+    object.matrixAutoUpdate = false;
+    object.matrixWorldAutoUpdate = false;
+  });
+}
+
 export function filterSurface(texture: THREE.Texture) {
   texture.magFilter = THREE.LinearFilter;
   texture.minFilter = THREE.LinearMipmapNearestFilter;
