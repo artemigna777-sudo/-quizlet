@@ -12,6 +12,7 @@ import { LOOT_NAME, lootMesh, type LootKind } from './loot';
 import { loadModel, restOn, shelfSurfaces, supportAt, type Proto } from './models';
 import { photoCanvas } from './photos';
 import { HOMES, ITEMS, type HomeId, type Room } from './story';
+import type { SurfaceMaterials } from './surface-materials';
 import { paintedBlocks, plankFloor } from './surfaces';
 
 export interface Spot {
@@ -47,7 +48,7 @@ const MODELS = ['Shelf_01', 'wooden_table_02', 'painted_wooden_nightstand', 'pai
 type ModelId = (typeof MODELS)[number];
 const Q = Math.PI / 2;
 
-export async function buildHomes(scene: THREE.Scene, boxes: Box[], ballistics: Ballistics, progress: (k: number) => void = () => {}): Promise<Homes> {
+export async function buildHomes(scene: THREE.Scene, boxes: Box[], ballistics: Ballistics, surfaces: SurfaceMaterials, progress: (k: number) => void = () => {}): Promise<Homes> {
   const protos = new Map<ModelId, Proto>();
   let done = 0;
   await Promise.all(MODELS.map(async (id) => { protos.set(id, await loadModel(id)); progress(++done / MODELS.length); }));
@@ -62,7 +63,7 @@ export async function buildHomes(scene: THREE.Scene, boxes: Box[], ballistics: B
     noise(g, w, h, 60, 0.18);
   }, [5, 1]) });
   const outTex = paintedBlocks();
-  const floorMat = lambert({ map: plankFloor() });
+  const floorMat = surfaces.create('wood', plankFloor(), { shininess: 18, specular: 0x211915 }, .035);
   const ceilMat = lambert({ color: 0x2a2a2e });
   const roofMat = lambert({ color: 0x6a3a30 });
   const plinthMat = lambert({ color: 0x77736c }), trimMat = lambert({ color: 0xece6d8 }), railMat = lambert({ color: 0x3a3e46 });
@@ -143,8 +144,7 @@ export async function buildHomes(scene: THREE.Scene, boxes: Box[], ballistics: B
       return box;
     };
     const inMat = paperMat(site.wall);
-    const outMat = lambert({ map: outTex, color: site.out });
-    const upperMat = lambert({ map: outTex, color: site.out });
+    const outMat = surfaces.create('masonry', outTex, { color: site.out, specular: 0x111616, shininess: 8 }, .045);
     const hh = hhFor(def.num);
     /** Стена: inside — номер грани коробки, которая смотрит в комнату (0 +x, 1 −x, 4 +z, 5 −z), −1 — перегородка. */
     const wall = (x0: number, z0: number, x1: number, z1: number, inside: number, y0 = 0, y1 = H, collide = true) => {
@@ -175,7 +175,7 @@ export async function buildHomes(scene: THREE.Scene, boxes: Box[], ballistics: B
     floor.rotation.x = -Q; floor.position.y = FLOOR + 0.02;
     const ceil = new THREE.Mesh(new THREE.PlaneGeometry(9.5, 9.5), ceilMat);
     ceil.rotation.x = Q; ceil.position.y = H;
-    const upper = new THREE.Mesh(new THREE.BoxGeometry(10, hh - H, 10), upperMat);
+    const upper = new THREE.Mesh(new THREE.BoxGeometry(10, hh - H, 10), outMat);
     upper.position.y = (hh + H) / 2 + 0.01;
     const roof = new THREE.Mesh(new THREE.ConeGeometry(7.2, def.num % 2 ? 2.6 : 1.4, 4), roofMat);
     roof.position.y = hh + 0.9; roof.rotation.y = Math.PI / 4;

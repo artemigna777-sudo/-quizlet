@@ -7,6 +7,8 @@ import type { Spot } from './homes';
 import { HOUSE12, HOUSE12_ID, house12SpotVisible, house12Target } from './house12';
 import type { Box } from './logic';
 import { loadModel, supportAt } from './models';
+import type { SurfaceMaterials } from './surface-materials';
+import { plankFloor } from './surfaces';
 
 export const APARTMENTS: Vec2 = { x: CFG.pitch, z: -CFG.pitch };
 export const ENTRANCE: Vec2 = { x: APARTMENTS.x, z: APARTMENTS.z + 6.9 };
@@ -31,7 +33,7 @@ export function apartmentHeight(p: Vec2, old: number) {
   return Math.max(0, Math.min(1, Math.round((old - rise) / H))) * H + rise;
 }
 
-export async function buildApartments(scene: THREE.Scene, worldBoxes: Box[], ballistics: Ballistics) {
+export async function buildApartments(scene: THREE.Scene, worldBoxes: Box[], ballistics: Ballistics, surfaces: SurfaceMaterials) {
   const ids = ['dining_table', 'painted_wooden_chair_01', 'painted_wooden_cabinet', 'vintage_day_bed', 'side_table_01', 'Sofa_01', 'boombox', 'pot_enamel_01', 'electric_stove', 'wooden_bookshelf_worn', 'throw_pillows_01', 'hanging_picture_frame_01', 'wall_clock', 'potted_plant_04',
     'SchoolDesk_01', 'ArmChair_01', 'vintage_electric_kettle', 'carved_wooden_plate', 'wooden_cutting_board', 'jug_01', 'stationery_supplies', 'football', 'wooden_crate_02', 'alarm_clock_01', 'Television_01', 'rubber_duck_toy', 'metal_tool_chest', 'ceramic_vase_01', 'wooden_table_02', 'Rockingchair_01', 'plastic_monobloc_chair_01', 'long_life_food'] as const;
   const models = new Map(await Promise.all(ids.map(async (id) => [id, await loadModel(id)] as const)));
@@ -47,10 +49,10 @@ export async function buildApartments(scene: THREE.Scene, worldBoxes: Box[], bal
     c.fillStyle = 'rgba(15,14,12,.18)';
     for (let i = 0; i < 100; i++) c.fillRect(i * 37 % w, (i * 17 + (i >> 3)) % h, i % 3 + 1, 1);
   }, repeat) });
-  const brick = makePattern('#a48b74', '#66534b', [3, 1], 'brick');
+  const brick = surfaces.create('masonry', makePattern('#a48b74', '#66534b', [3, 1], 'brick').map!, { color: 0xd0baa4, specular: 0x10100e, shininess: 8 }, .043);
   const hall = makePattern('#bcb5a0', '#55706a', [2, 1], 'hall');
   const hallFloor = makePattern('#7b7a72', '#5d5d56', [4, 4], 'wood');
-  const parquet = makePattern('#805f42', '#533d32', [5, 5], 'wood');
+  const parquet = surfaces.create('wood', plankFloor(), { shininess: 16, specular: 0x241914 }, .028);
   const papers = ['#99876a', '#a5a58a', '#998b97', '#8c9c8f', '#b4a084', '#8e8f9e'].map((c) => makePattern(c, '#888477', [3, 1], 'wood'));
   const concrete = lambert({ color: 0x727377 }), metal = lambert({ color: 0x374343 });
   const trim = lambert({ color: 0xc7bba5 }), door = lambert({ color: 0x604433 });

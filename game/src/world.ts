@@ -8,12 +8,14 @@ import { APARTMENTS } from './apartments';
 import { CFG, type Vec2 } from './config';
 import { FACE_GLASS, type Facade, type GlassTile } from './facade';
 import { canvasTex, lambert } from './gfx';
+import { groundCover } from './ground-cover';
 import { rng, streetLines, type Box } from './logic';
 import { parkedCars } from './parked-car';
 import { daylight } from './survival';
 import { SEASON_BLOCKS } from './season2';
 import { buildSky } from './sky';
 import { streetWear, wearPatch } from './street-wear';
+import type { SurfaceMaterials } from './surface-materials';
 import { concretePaving, surfaceGrain } from './surfaces';
 
 export interface Lamp { x: number; z: number; lx: number; lz: number; head: THREE.Mesh; mode: 'on' | 'off' | 'flicker'; phase: number }
@@ -50,7 +52,7 @@ const WOOD = ['#8a5a36', '#4f7a56', '#4a6f96', '#b89a4a', '#8a3f38', '#6a6a72'];
 const CARS = [0xb8322a, 0x2a5fa8, 0xd8d2c0, 0x3a7a4a, 0xd0a020, 0x6a6e78, 0x7a3a8a];
 const hex = (c: string) => new THREE.Color(c);
 
-export function buildWorld(): World {
+export function buildWorld(surfaces: SurfaceMaterials): World {
   const r = rng(20261112);
   const pick = <T,>(a: readonly T[]) => a[Math.floor(r() * a.length)];
   const scene = new THREE.Scene();
@@ -72,7 +74,7 @@ export function buildWorld(): World {
   const span = half * 2 + 40;
   const boxes: Box[] = [];
   const facades: Facade[] = [];
-  const blocks: { x: number; z: number; group: THREE.Group; crowns: [THREE.Mesh | null, THREE.Mesh | null] }[] = [];
+  const blocks: { x: number; z: number; group: THREE.Group; cover: THREE.Mesh; crowns: [THREE.Mesh | null, THREE.Mesh | null] }[] = [];
   const lootSites: Vec2[] = [];
   const nooks: Vec2[] = [];
   const houses: Array<{ box: Box; h: number }> = [];
@@ -89,7 +91,9 @@ export function buildWorld(): World {
       g.lineTo(x + d * 39, y + 35); g.lineTo(x + d * 44, y + 54); g.stroke();
     }
   }, [span / 7, span / 7]);
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(span, span), new THREE.MeshLambertMaterial({ map: asphalt }));
+  asphalt.repeat.setScalar(span / 5.4);
+  const road = surfaces.create('asphalt', asphalt, { shininess: 19, specular: 0x25292a }, .048);
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(span, span), road);
   ground.rotation.x = -Math.PI / 2;
   scene.add(ground);
   const dashV: number[] = [];
@@ -165,13 +169,14 @@ export function buildWorld(): World {
   const roofFlat = lambert({ color: 0x3a3a40 });
   const roofCol = [0x7a3a30, 0x4a5560, 0x5a6a4a, 0x6a4a3a].map((c) => lambert({ color: c }));
   const grassMat = new THREE.MeshLambertMaterial({ map: canvasTex(32, 32, (g, w, h) => { g.fillStyle = '#56733f'; g.fillRect(0, 0, w, h); for (let i = 0; i < 160; i++) { g.fillStyle = r() < 0.5 ? '#48652f' : '#6a8a4a'; g.fillRect(Math.floor(r() * w), Math.floor(r() * h), 1, 2); } }, [10, 10]) });
-  const slabMat = lambert({ map: concretePaving() });
+  const slabMat = surfaces.create('paving', concretePaving(), { shininess: 12, specular: 0x151616 }, .054);
+  const weeds = lambert({ vertexColors: true, side: THREE.DoubleSide });
   const dark = lambert({ color: 0x1c1c20 });
   const metal = lambert({ color: 0x5a5e66 });
 
   const detail: THREE.BufferGeometry[] = [], rails: THREE.BufferGeometry[] = [], curbs: THREE.BufferGeometry[] = [];
   const concrete = lambert({ color: 0x8a8a8e }), railing = lambert({ color: 0x4a5560 }), curb = lambert({ color: 0xa8a8a4 });
-  const wear = streetWear(), patches: THREE.BufferGeometry[] = [];
+  const wet = streetWear(), wear = wet.material, patches: THREE.BufferGeometry[] = [];
   const contactShadow = (width: number, depth: number) => {
     const mesh = new THREE.Mesh(wearPatch('shadow', 0, 0, 0, width, depth), wear);
     mesh.visible = false;
@@ -488,7 +493,10 @@ export function buildWorld(): World {
     consolidate(group, curb, curbs);
     consolidate(group, wear, patches);
     scene.add(group);
-    blocks.push({ x: cx, z: cz, group, crowns: [near, far] });
+    const cover = new THREE.Mesh(groundCover(cx, cz, inner, kind === 'yard', SEASON_BLOCKS.some((b) => b.x === cx && b.z === cz)), weeds);
+    cover.userData.castShadow = false;
+    group.add(cover);
+    blocks.push({ x: cx, z: cz, group, cover, crowns: [near, far] });
   }
 
   // Брошенные автобусы.
@@ -656,16 +664,19 @@ export function buildWorld(): World {
     sun.intensity = .42 + day * 1.46 + dusk * .46;
     if (day > 0.2 || dusk > .4) sunDir.set(Math.cos(a) * 10, Math.max(2.1, Math.sin(a) * 12), -4.4).normalize(); else sunDir.set(-6, 12, 4).normalize();
     updateSky(sky, day, dusk, a);
+    wet.horizon.value.copy(sky);
     wear.color.copy(skyN).lerp(hemiD, .49 + day * .51);
     ashMat.opacity = .70 - day * .55;
   };
   setTime(0);
 
   const update = (t: number, cam: THREE.Vector3) => {
+    wet.elapsed.value = t;
     const drawDistance = fog.far + 26;
     for (const b of blocks) {
       const distance = (b.x - cam.x) ** 2 + (b.z - cam.z) ** 2;
       b.group.visible = distance < drawDistance ** 2;
+      b.cover.visible = distance < (economy ? 34 : 55) ** 2;
       const [near, far] = b.crowns;
       if (near && far && b.group.visible) {
         const reach = (economy ? 31 : 52) + (near.visible ? 4 : 0);
@@ -679,7 +690,7 @@ export function buildWorld(): World {
     const lit: Array<{ l: Lamp; d: number }> = [];
     for (const l of lamps) {
       const on = night && (l.mode === 'on' || (l.mode === 'flicker' && Math.sin(t * 7 + l.phase) + Math.sin(t * 23 + l.phase * 3) > -0.6));
-      (l.head.material as THREE.MeshBasicMaterial).color.setHex(on ? 0xcfe2ff : 0x3a3c42);
+      (l.head.material as THREE.MeshBasicMaterial).color.setHex(on ? 0xffdbab : 0x3a3c42).multiplyScalar(on ? 2.35 : 1);
       if (on) lit.push({ l, d: (l.lx - cam.x) ** 2 + (l.lz - cam.z) ** 2 });
     }
     lit.sort((a, b) => a.d - b.d);

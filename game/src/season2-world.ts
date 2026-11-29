@@ -8,6 +8,7 @@ import type { Spot } from './homes';
 import type { Box } from './logic';
 import { loadModel } from './models';
 import { WORKSHOP, DEPOT, DISPATCH, SEASON_POINTS, type SeasonProgress, type SeasonSpot } from './season2';
+import type { SurfaceMaterials } from './surface-materials';
 
 const TITLES: Record<SeasonSpot, string> = {
   order: 'Квитанция из мастерской', battery: 'Один аккумулятор', cabinet: 'Шкаф мастера',
@@ -16,7 +17,7 @@ const TITLES: Record<SeasonSpot, string> = {
 };
 const FLOOR = .063;
 
-export async function buildSeasonWorld(scene: THREE.Scene, boxes: Box[], ballistics: Ballistics) {
+export async function buildSeasonWorld(scene: THREE.Scene, boxes: Box[], ballistics: Ballistics, surfaces: SurfaceMaterials) {
   const modelIds = ['wooden_table_02', 'wooden_bookshelf_worn', 'metal_tool_chest', 'boombox', 'painted_wooden_chair_01', 'wooden_crate_02', 'wall_clock', 'vintage_day_bed', 'stationery_supplies', 'vintage_electric_kettle', 'bench_vice_01', 'cross_pein_hammer', 'handsaw_wood', 'clipboard', 'cassette_player', 'small_wooden_table_01'] as const;
   const models = new Map(await Promise.all(modelIds.map(async (id) => [id, await loadModel(id)] as const)));
   const paint = (base: string, dark: string, tile = false) => lambert({ map: canvasTex(48, 48, (c, w, h) => {
@@ -27,9 +28,9 @@ export async function buildSeasonWorld(scene: THREE.Scene, boxes: Box[], ballist
     c.fillRect(0, 0, w, 2);
     if (tile) c.fillRect(0, 0, 2, h);
   }, tile ? [6, 5] : [3, 1]) });
-  const brick = paint('#83766a', '#6b5d54', true);
-  const green = paint('#7c8f78', '#6b7662');
-  const floor = paint('#6e6862', '#58524f', true);
+  const brick = surfaces.create('masonry', paint('#83766a', '#6b5d54').map!, { color: 0xb3a497, specular: 0x13110e, shininess: 8 }, .048);
+  const green = surfaces.create('masonry', paint('#7c8f78', '#6b7662').map!, { color: 0xa1b5a1, specular: 0x101411, shininess: 8 }, .038);
+  const floor = surfaces.create('paving', paint('#6e6862', '#58524f', true).map!, { color: 0xa69888, specular: 0x181a1b, shininess: 8 }, .037);
   const cream = paint('#b0a587', '#7b725e');
   const blue = paint('#657b85', '#485c67');
   const knit = lambert({ map: canvasTex(48, 48, (g) => {
@@ -41,13 +42,22 @@ export async function buildSeasonWorld(scene: THREE.Scene, boxes: Box[], ballist
   }) });
   const corrugated = paint('#48524e', '#35403e');
   const yellow = paint('#bd9951', '#9b743e');
-  const asphalt = lambert({ color: 0x555450 });
+  const asphalt = surfaces.create('asphalt', paint('#555450', '#494946', true).map!, { specular: 0x25292a, shininess: 16 }, .048);
   const iron = lambert({ color: 0x3e4643 });
   const rubber = lambert({ color: 0x26262a });
   const cloth = paint('#743d36', '#552a2b');
   const glow = new THREE.MeshBasicMaterial({ color: 0xffcf79 });
   const blueGlow = new THREE.MeshBasicMaterial({ color: 0x8bded0 });
-  const glass = new THREE.MeshBasicMaterial({ color: 0x597584, transparent: true, opacity: .61, side: THREE.DoubleSide, depthWrite: false });
+  const glass = new THREE.MeshPhongMaterial({
+    color: 0x8bafb9, specular: 0xb2c5c6, shininess: 36, transparent: true, opacity: .48, side: THREE.DoubleSide,
+    depthWrite: false, emissive: 0x27363c, emissiveIntensity: .5,
+    map: canvasTex(64, 64, (ctx, w, h) => {
+      const tint = ctx.createLinearGradient(0, 0, w * .26, h);
+      tint.addColorStop(0, '#d0e0e2'); tint.addColorStop(.48, '#778f93'); tint.addColorStop(1, '#33474a');
+      ctx.fillStyle = tint; ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = '#ceccc24d'; ctx.fillRect(1.2, 2, 1.2, h - 5); ctx.fillRect(3.6, 4, 1.1, h * .23);
+    }),
+  });
   const groups: { centre: Vec2; root: THREE.Group }[] = [];
   const shown: Partial<Record<SeasonSpot, THREE.Object3D>> = {};
   const tops = new WeakMap<THREE.Object3D, number>();

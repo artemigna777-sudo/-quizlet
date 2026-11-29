@@ -47,7 +47,27 @@ export function streetWear() {
   });
   map.wrapS = map.wrapT = THREE.ClampToEdgeWrapping;
   map.minFilter = THREE.LinearMipmapLinearFilter;
-  return new THREE.MeshBasicMaterial({ map, transparent: true, depthWrite: false, color: 0xffffff });
+  const material = new THREE.MeshBasicMaterial({ map, transparent: true, depthWrite: false, color: 0xffffff });
+  const horizon = { value: new THREE.Color(0x9db1ba) }, elapsed = { value: 0 };
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.wetSky = horizon;
+    shader.uniforms.wetTime = elapsed;
+    shader.vertexShader = 'varying vec3 wearAt;\n' + shader.vertexShader.replace('#include <worldpos_vertex>', /* glsl */`
+      #include <worldpos_vertex>
+      wearAt = (modelMatrix * vec4(transformed, 1.0)).xyz;
+    `);
+    shader.fragmentShader = 'varying vec3 wearAt; uniform vec3 wetSky; uniform float wetTime;\n' + shader.fragmentShader.replace('#include <map_fragment>', /* glsl */`
+      #include <map_fragment>
+      if (vMapUv.x > .251 && vMapUv.x < .499 && diffuseColor.a > .01) {
+        vec3 eye = normalize(cameraPosition - wearAt);
+        float shallow = 1. - clamp(abs(eye.y), 0., 1.);
+        float shine = shallow * shallow;
+        float ripple = sin(wearAt.z * 34. + wearAt.x * 1.85 + wetTime * .66) * .04;
+        diffuseColor.rgb = mix(diffuseColor.rgb, wetSky * (.61 + ripple), shine * .72);
+      }
+    `);
+  };
+  return { material, horizon, elapsed };
 }
 
 export function wearPatch(kind: 'shadow' | 'water' | 'leaves' | 'building', x: number, y: number, z: number, width: number, depth: number, angle = 0) {

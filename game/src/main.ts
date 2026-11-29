@@ -23,12 +23,14 @@ import { loadPeople } from './people';
 import { photoCanvas } from './photos';
 import { Player } from './player';
 import { RenderQuality } from './render-quality';
+import { SceneFinish } from './scene-finish';
 import { Shooter } from './shooter';
 import { buildSeasonWorld } from './season2-world';
 import { advanceSeason, canUseSeasonSpot, readSeasonProgress, WORKSHOP, WORKSHOP_ENTRY, DEPOT, DEPOT_ENTRY, DISPATCH, DISPATCH_ENTRY, seasonCheckpoint, seasonObjective, seasonTarget, SPOT_ACTION, SEASON_POINTS, type PowerRoute, type SeasonDecision, type SeasonEvent, type SeasonProgress, type SeasonSpot } from './season2';
 import { KNOCK_PATTERN } from './signal';
 import { HOMES, canReveal, canTake, homeOf, itemOf, memId, revealed, yardGoal, type YardState } from './story';
 import { Effort, SURV, advanceClock, clockText, daylight, drink, eat, grayOf, hurt, isNight, stepVitals, type Vitals } from './survival';
+import { SurfaceMaterials } from './surface-materials';
 import { VOICE_DUR } from './voicedur';
 import { AREA, buildWorld, inArea } from './world';
 
@@ -68,16 +70,21 @@ function loadSave(key = saveKey): Save {
 function save(s: Save) { try { localStorage.setItem(saveKey, JSON.stringify(s)); } catch { /* приватный режим */ } }
 
 async function boot() {
-  await Promise.allSettled([document.fonts.load('700 54px Caveat'), document.fonts.load('20px Russo')]);
+  const [surfaces] = await Promise.all([
+    SurfaceMaterials.load(),
+    Promise.allSettled([document.fonts.load('700 54px Caveat'), document.fonts.load('20px Russo')]),
+  ]);
 
   const canvas = $<HTMLCanvasElement>('view');
   const mobile = matchMedia('(pointer: coarse)').matches;
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: !mobile, alpha: false, powerPreference: mobile ? 'low-power' : 'high-performance' });
   renderer.setPixelRatio(1);
+  renderer.toneMapping = THREE.NeutralToneMapping;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.shadowMap.autoUpdate = false;
-  const world = buildWorld();
+  const finish = new SceneFinish(renderer);
+  const world = buildWorld(surfaces);
   const player = new Player();
   const dog = new Dog();
   const shooter = new Shooter();
@@ -108,12 +115,12 @@ async function boot() {
   let found = [...st.found];
   const startBtn = $<HTMLButtonElement>('start');
   const [homes, makePerson] = await Promise.all([
-    buildHomes(world.scene, world.boxes, ballistics, (k) => { startBtn.textContent = `ЗАГРУЗКА ${Math.round(k * 100)}%`; }),
+    buildHomes(world.scene, world.boxes, ballistics, surfaces, (k) => { startBtn.textContent = `ЗАГРУЗКА ${Math.round(k * 100)}%`; }),
     loadPeople(),
   ]);
   const [apartments, seasonWorld] = await Promise.all([
-    buildApartments(world.scene, world.boxes, ballistics),
-    buildSeasonWorld(world.scene, world.boxes, ballistics),
+    buildApartments(world.scene, world.boxes, ballistics, surfaces),
+    buildSeasonWorld(world.scene, world.boxes, ballistics, surfaces),
   ]);
   const floorHeight = (p: Vec2, last: number) => busHeight(p) || apartments.height(p, last);
   const effort = new Effort();
@@ -222,7 +229,7 @@ async function boot() {
     if (!m.isMesh) return;
     const materials = Array.isArray(m.material) ? m.material : [m.material];
     if (materials.some((mat) => !mat.transparent && !(mat instanceof THREE.MeshBasicMaterial) && !(mat instanceof THREE.ShaderMaterial))) {
-      m.castShadow = o.parent !== world.scene || o.position.y > .12;
+      m.castShadow = o.userData.castShadow !== false && (o.parent !== world.scene || o.position.y > .12);
       m.receiveShadow = true;
     }
   });
@@ -233,6 +240,8 @@ async function boot() {
     world.setShadows(high);
     world.setBudget(!high);
     player.setShadows(high);
+    finish.setHigh(high);
+    surfaces.setHigh(world.scene, high);
     $('quality').textContent = `ГРАФИКА: ${{ auto: 'АВТО', low: 'ЭКО', high: 'ВЫСОКАЯ' }[selected]}`;
     resize();
   };
@@ -240,7 +249,9 @@ async function boot() {
     const w = innerWidth, h = innerHeight;
     const height = selected === 'auto' ? adaptive.height : selected === 'high' ? 576 : input.touch ? 236 : CFG.pixels;
     const k = Math.max(1, Math.min(w, h) / height, Math.max(w, h) / 1440);
-    renderer.setSize(Math.round(w / k), Math.round(h / k), false);
+    const width = Math.max(1, Math.round(w / k)), heightPx = Math.max(1, Math.round(h / k));
+    renderer.setSize(width, heightPx, false);
+    finish.resize(width, heightPx);
     drawOnce = true;
     cine.cam.aspect = w / h;
     cine.cam.updateProjectionMatrix();
@@ -1263,7 +1274,7 @@ async function boot() {
       renderer.shadowMap.needsUpdate = true;
       nextShadowAt = now + (input.touch ? 100 : 64);
     }
-    renderer.render(world.scene, cine.active ? cine.cam : player.camera);
+    finish.render(world.scene, cine.active ? cine.cam : player.camera);
     drawOnce = false;
   };
   player.update(0, input, { x: 0, y: 0 }, world.boxes, world.half, true);
