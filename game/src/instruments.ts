@@ -1,9 +1,10 @@
 import './instruments.css';
 import type { Sound } from './audio';
+import { bagMatches, CASE_CLUES, EVIDENCE_TEXT, pressureReadings, pressureStable, SORT_BAGS, type SortBag } from './season3';
 import { KNOCK_PATTERN, KNOCK_WINDOWS, RADIO_LOCK_MS, TAP_TIMEOUT, knockFits, radioInTune, radioStrength, TAPE_ORDER, tapeFits } from './signal';
 
 const get = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
-type Instrument = 'knocker' | 'tuner' | 'splicer' | 'patcher';
+type Instrument = 'knocker' | 'tuner' | 'splicer' | 'patcher' | 'sorting' | 'pumping';
 
 function bindDrag(handle: HTMLElement, start: (e: PointerEvent) => void, move: (e: PointerEvent) => void, end: (e: PointerEvent, cancelled: boolean) => void) {
   let pointer: number | null = null;
@@ -47,6 +48,10 @@ export class Instruments {
   private hover: HTMLElement | null = null;
   private plug = get('relayPlug');
   private cable = get('relayCable');
+  private currentBag: SortBag | null = null;
+  private feed = get<HTMLInputElement>('pumpFeed');
+  private drain = get<HTMLInputElement>('pumpDrain');
+  private pumpEngage = get<HTMLButtonElement>('pumpEngage');
 
   constructor(private sound: Sound, back: () => void) {
     get('instrumentBack').onclick = back;
@@ -127,6 +132,20 @@ export class Instruments {
     for (const port of get('relayPorts').querySelectorAll<HTMLButtonElement>('.relay-port')) {
       port.onclick = (e) => { if (e.detail === 0) this.connect(Number(port.dataset.line)); };
     }
+    get('sortCheck').onclick = () => {
+      if (this.current !== 'sorting' || !this.currentBag) return;
+      if (bagMatches(this.currentBag)) { this.sound.knock([0, .22], true); this.done(); }
+      else {
+        this.sound.cassette();
+        this.message('Не сходится. Проверь вес, пломбу и время ухода.');
+      }
+    };
+    this.feed.oninput = this.drain.oninput = () => this.readPump();
+    this.pumpEngage.onclick = () => {
+      if (this.current !== 'pumping' || !pressureStable(this.feed.valueAsNumber, this.drain.valueAsNumber)) return;
+      this.sound.thud();
+      this.done();
+    };
   }
 
   private highlight(target: HTMLElement | null) {
@@ -191,6 +210,60 @@ export class Instruments {
     this.show('patcher', 'Коммутатор', 'Возьми штекер и протяни к гнезду. Нужная линия указана в журнале.', () => {});
     this.relayResult = result;
     this.plug.focus({ preventScroll: true });
+  }
+  openSorting(done: () => void) {
+    this.show('sorting', 'Стол сортировки', 'Выбери мешок, которому подходят все три отметки.', done);
+    this.currentBag = null;
+    const check = get<HTMLButtonElement>('sortCheck');
+    check.disabled = true;
+    const deductions = CASE_CLUES.map(clue => {
+      const entry = document.createElement('li');
+      entry.textContent = EVIDENCE_TEXT[clue].summary;
+      return entry;
+    });
+    get('caseDeductions').replaceChildren(...deductions);
+    const buttons = SORT_BAGS.map(bag => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.dataset.bag = bag.id;
+      button.setAttribute('aria-pressed', 'false');
+      const title = document.createElement('b');
+      title.textContent = bag.name;
+      const details = document.createElement('span');
+      details.textContent = `${bag.tare} · ${bag.seal}`;
+      const address = document.createElement('small');
+      address.textContent = bag.contents;
+      button.append(title, details, address);
+      button.onclick = () => {
+        this.currentBag = bag.id;
+        for (const entry of buttons) entry.setAttribute('aria-pressed', String(entry === button));
+        check.disabled = false;
+        this.sound.click();
+        this.message('');
+      };
+      return button;
+    });
+    get('sortBags').replaceChildren(...buttons);
+    buttons[0].focus({ preventScroll: true });
+  }
+  openPump(done: () => void) {
+    this.show('pumping', 'Насосный пульт', 'Обе стрелки должны быть в норме. Каждый рычаг меняет оба показания.', done);
+    this.feed.value = this.drain.value = '1';
+    this.readPump();
+    this.feed.focus({ preventScroll: true });
+  }
+  private readPump() {
+    if (this.current !== 'pumping') return;
+    const f = this.feed.valueAsNumber, d = this.drain.valueAsNumber;
+    const { inlet, outlet } = pressureReadings(f, d);
+    for (const [id, value] of [['A', inlet], ['B', outlet]] as const) {
+      get(`pump${id}`).textContent = String(value);
+      const meter = get<HTMLMeterElement>(`pumpGauge${id}`);
+      meter.value = value;
+      meter.parentElement!.toggleAttribute('data-good', value === (id === 'A' ? 4 : 5));
+    }
+    this.pumpEngage.disabled = !pressureStable(f, d);
+    this.message(this.pumpEngage.disabled ? '' : 'Давление выдержано. Затвор можно поднять.');
   }
   message(s: string) { this.status.textContent = s; }
   visibility(visible: boolean) {

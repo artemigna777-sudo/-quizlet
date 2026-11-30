@@ -38,6 +38,7 @@ export async function buildApartments(scene: THREE.Scene, worldBoxes: Box[], bal
     'SchoolDesk_01', 'ArmChair_01', 'vintage_electric_kettle', 'carved_wooden_plate', 'wooden_cutting_board', 'jug_01', 'stationery_supplies', 'football', 'wooden_crate_02', 'alarm_clock_01', 'Television_01', 'rubber_duck_toy', 'metal_tool_chest', 'ceramic_vase_01', 'wooden_table_02', 'Rockingchair_01', 'plastic_monobloc_chair_01', 'long_life_food'] as const;
   const models = new Map(await Promise.all(ids.map(async (id) => [id, await loadModel(id)] as const)));
   const root = new THREE.Group();
+  root.name = 'Дом 12';
   root.position.set(APARTMENTS.x, 0, APARTMENTS.z);
   scene.add(root);
   const makePattern = (base: string, marks: string, repeat: [number, number], kind: 'brick' | 'hall' | 'wood') => lambert({ map: canvasTex(48, 32, (c, w, h) => {
@@ -77,6 +78,8 @@ export async function buildApartments(scene: THREE.Scene, worldBoxes: Box[], bal
   const stops: Box[][] = [[], [], []];
   const spots: Spot[] = [];
   const backRoom = new THREE.Group();
+  const furniture: { object: THREE.Object3D; bounds: THREE.Box3 }[] = [];
+  const entrances: THREE.Box3[] = [];
   const shells: THREE.Mesh[] = [];
   let balconyGlass: THREE.Mesh | null = null;
   root.add(backRoom);
@@ -105,6 +108,7 @@ export async function buildApartments(scene: THREE.Scene, worldBoxes: Box[], bal
   const put = (id: typeof ids[number], x: number, y: number, z: number, floor: number, rot = 0, scale = 1) => {
     const model = models.get(id)!;
     const mesh = model.root.clone(); mesh.position.set(x, y, z); mesh.rotation.y = rot; mesh.scale.setScalar(scale); root.add(mesh);
+    furniture.push({ object: mesh, bounds: new THREE.Box3() });
     const { x: w, z: d, y: h } = model.size;
     if (h * scale > 0.33 && y - floor * H < 0.2) {
       const b = collider(x, y + h * scale / 2, z, scale * (Math.abs(Math.cos(rot) * w) + Math.abs(Math.sin(rot) * d)), h * scale, scale * (Math.abs(Math.sin(rot) * w) + Math.abs(Math.cos(rot) * d)));
@@ -126,6 +130,10 @@ export async function buildApartments(scene: THREE.Scene, worldBoxes: Box[], bal
   };
   const windowWall = (y: number, z: number, x: number, f: number, mat: THREE.Material) => {
     const exterior = z > 0 ? [mat, mat, mat, mat, brick, mat] : [mat, mat, mat, mat, mat, brick];
+    entrances.push(new THREE.Box3(
+      new THREE.Vector3(APARTMENTS.x + x - 1.03, y + 1.07, APARTMENTS.z + z - .04),
+      new THREE.Vector3(APARTMENTS.x + x + 1.03, y + 2.40, APARTMENTS.z + z + .04),
+    ));
     surface(x, y + 0.55, z, 2, 1.1, 0.24, exterior);
     surface(x, y + 2.68, z, 2, 0.64, 0.24, exterior);
     // Коллизия для ног, а трасса выстрела проходит через реальный проём.
@@ -422,14 +430,35 @@ export async function buildApartments(scene: THREE.Scene, worldBoxes: Box[], bal
   };
   setProgress(HOUSE12.street);
   bakeShells(root, backRoom, shells.filter((mesh) => mesh !== gate));
+  entrances.push(new THREE.Box3(
+    new THREE.Vector3(APARTMENTS.x - .86, -.045, APARTMENTS.z + 5.84),
+    new THREE.Vector3(APARTMENTS.x + .86, 2.32, APARTMENTS.z + 5.92),
+  ));
+  for (const prop of furniture) prop.bounds.setFromObject(prop.object).expandByScalar(.04);
+  const visibleOpenings: THREE.Box3[] = [];
+  let exteriorView = false;
   return {
     spots, bulletBoxes, inside, onStairs, setProgress, traverse,
     target(step: number) { return spots.find((s) => s.id === house12Target(step)); },
-    update(t: number, cam: THREE.Vector3, high: boolean, streetVisible: boolean) {
+    update(t: number, cam: THREE.Vector3, view: THREE.Frustum | null, streetVisible: boolean) {
       const distance = Math.hypot(cam.x - APARTMENTS.x, cam.z - APARTMENTS.z);
-      root.visible = streetVisible && distance < (high ? 127 : 84);
+      root.visible = streetVisible && distance < (view ? 84 : 127);
+      if (!root.visible) return;
+      const { x, z } = LOCAL(cam);
+      const outside = view !== null && (Math.abs(x) > 9.05 || Math.abs(z) > 6.02 || cam.y > 9.26);
+      if (outside && view) {
+        visibleOpenings.length = 0;
+        const side = z > 5.94 ? 1 : z < -5.94 ? -1 : 0;
+        if (side) for (const opening of entrances) {
+          if (Math.sign(opening.min.z - APARTMENTS.z) === side && view.intersectsBox(opening)) visibleOpenings.push(opening);
+        }
+        for (const prop of furniture) prop.object.visible = visibleOpenings.some(opening => sharesWindow(cam, opening, prop.bounds));
+      } else if (exteriorView) {
+        for (const prop of furniture) prop.object.visible = true;
+      }
+      exteriorView = outside;
       if (gate.visible && distance < 24) interference.offset.y = (Math.floor(t * 12) * 0.13) % 1;
-      if (high) backLamp.visible = distance < (backLamp.visible ? 26 : 20);
+      if (!view) backLamp.visible = distance < (backLamp.visible ? 26 : 20);
       else backLamp.visible = distance < (backLamp.visible ? 15 : 10) && cam.y >= 6.20;
     },
     collision(p: Vec2, height: number) {
@@ -438,6 +467,21 @@ export async function buildApartments(scene: THREE.Scene, worldBoxes: Box[], bal
     },
     height: apartmentHeight,
   };
+}
+
+/** Проекция коробки предмета на плоскость проёма с небольшим запасом для рамы. */
+function sharesWindow(camera: THREE.Vector3, opening: THREE.Box3, prop: THREE.Box3) {
+  const z = (opening.min.z + opening.max.z) / 2;
+  const d = z - camera.z;
+  const n = prop.min.z - camera.z, f = prop.max.z - camera.z;
+  if (d * n <= 0 || d * f <= 0) return true;
+  const a = d / n, b = d / f;
+  const scale = Math.min(a, b), reach = Math.max(a, b);
+  if (scale > 1.04) return false;
+  const min = (value: number, origin: number) => origin + (value - origin) * (value < origin ? reach : scale);
+  const max = (value: number, origin: number) => origin + (value - origin) * (value > origin ? reach : scale);
+  return min(prop.min.x, camera.x) < opening.max.x && max(prop.max.x, camera.x) > opening.min.x
+    && min(prop.min.y, camera.y) < opening.max.y && max(prop.max.y, camera.y) > opening.min.y;
 }
 
 /** Стены, лестница и рамы делят материалы. Сюжетная комната и остекление управляются отдельно. */

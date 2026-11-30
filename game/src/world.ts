@@ -9,16 +9,17 @@ import { CFG, type Vec2 } from './config';
 import { FACE_GLASS, type Facade, type GlassTile } from './facade';
 import { canvasTex, freezeTransforms, lambert } from './gfx';
 import { groundCover } from './ground-cover';
-import { rng, streetLines, type Box } from './logic';
+import { CityColliders, rng, streetLines, type Box } from './logic';
 import { parkedCars } from './parked-car';
 import { daylight } from './survival';
 import { SEASON_BLOCKS } from './season2';
+import { SEASON3_BLOCKS } from './season3';
 import { buildSky } from './sky';
 import { streetWear, wearPatch } from './street-wear';
 import type { SurfaceMaterials } from './surface-materials';
 import { concretePaving, surfaceGrain } from './surfaces';
 
-export interface Lamp { x: number; z: number; lx: number; lz: number; head: THREE.Mesh; mode: 'on' | 'off' | 'flicker'; phase: number }
+export interface Lamp { x: number; z: number; lx: number; lz: number; mode: 'on' | 'off' | 'flicker'; phase: number }
 export interface World {
   scene: THREE.Scene;
   boxes: Box[];
@@ -39,7 +40,7 @@ export interface World {
   refreshSunShadow(): void;
   setBudget(on: boolean): void;
   contactShadow(width: number, depth: number): THREE.Mesh;
-  update(t: number, cam: THREE.Vector3, streetVisible: boolean): void;
+  update(t: number, cam: THREE.Vector3, streetVisible: boolean, view: THREE.Frustum | null): void;
 }
 /** Кварталы, которые строят другие модули: двор и магазин. */
 export const YARD = { x: 0, z: 0 };
@@ -74,9 +75,13 @@ export function buildWorld(surfaces: SurfaceMaterials): World {
 
   const half = (CFG.blocks / 2) * CFG.pitch;
   const span = half * 2 + 40;
-  const boxes: Box[] = [];
+  const boxes = new CityColliders();
   const facades: Facade[] = [];
-  const blocks: { x: number; z: number; group: THREE.Group; cover: THREE.Mesh; crowns: [THREE.Mesh | null, THREE.Mesh | null] }[] = [];
+  const storyBlocks = [...SEASON_BLOCKS, ...SEASON3_BLOCKS];
+  const blocks: {
+    x: number; z: number; group: THREE.Group; cover: THREE.Mesh; bounds: THREE.Box3;
+    crowns: [THREE.Mesh | null, THREE.Mesh | null]; shells: THREE.Mesh<THREE.BoxGeometry>[];
+  }[] = [];
   const lootSites: Vec2[] = [];
   const nooks: Vec2[] = [];
   const houses: Array<{ box: Box; h: number }> = [];
@@ -379,7 +384,7 @@ export function buildWorld(surfaces: SurfaceMaterials): World {
     for (const s of [-1, 1]) { bit(curbs, inner + 0.3, 0.16, 0.3, cx, 0.08, cz + s * (inner / 2)); bit(curbs, 0.3, 0.16, inner + 0.3, cx + s * (inner / 2), 0.08, cz); }
     scene.add(slab);
     // Прокручиваем старый генератор для этого участка, чтобы сохранить расположение и ID припасов в остальных кварталах.
-    replaceBlock = (cx === APARTMENTS.x && cz === APARTMENTS.z) || SEASON_BLOCKS.some((site) => cx === site.x && cz === site.z);
+    replaceBlock = (cx === APARTMENTS.x && cz === APARTMENTS.z) || storyBlocks.some((site) => cx === site.x && cz === site.z);
     const previous = [scene.children.length, boxes.length, houses.length, lootSites.length, nooks.length];
     const flip = r() < 0.5;
     const P = (lx: number, lz: number): [number, number] => (flip ? [cx + lz, cz + lx] : [cx + lx, cz + lz]);
@@ -499,6 +504,7 @@ export function buildWorld(surfaces: SurfaceMaterials): World {
     if ((bx + bz) % 2 === 0) patches.push(wearPatch('water', cx - 14.71, .037, cz + (bz % 3 - 1) * 8, 4.8, 1.55, Math.PI / 2));
     const group = new THREE.Group();
     group.add(...scene.children.slice(firstObject));
+    batchOpaque(group, group.children);
     consolidate(group, trunkMat, bark);
     const near = consolidate(group, foliageMat, leaves), far = consolidate(group, foliageMat, distantLeaves);
     if (far) far.visible = false;
@@ -507,10 +513,11 @@ export function buildWorld(surfaces: SurfaceMaterials): World {
     consolidate(group, curb, curbs);
     consolidate(group, wear, patches);
     scene.add(group);
-    const cover = new THREE.Mesh(groundCover(cx, cz, inner, kind === 'yard', SEASON_BLOCKS.some((b) => b.x === cx && b.z === cz)), weeds);
+    const cover = new THREE.Mesh(groundCover(cx, cz, inner, kind === 'yard', storyBlocks.some((b) => b.x === cx && b.z === cz)), weeds);
     cover.userData.castShadow = false;
     group.add(cover);
-    blocks.push({ x: cx, z: cz, group, cover, crowns: [near, far] });
+    const shells = group.children.filter((o): o is THREE.Mesh<THREE.BoxGeometry> => o.userData.facadeMask === -1);
+    blocks.push({ x: cx, z: cz, group, cover, crowns: [near, far], shells, bounds: new THREE.Box3() });
   }
 
   // Брошенные автобусы.
@@ -534,6 +541,8 @@ export function buildWorld(surfaces: SurfaceMaterials): World {
 
   // ───────── Улицы: машины, остановки, урны ─────────
   const lines = streetLines();
+  const firstFurniture = scene.children.length;
+  const stop = lambert({ color: 0x3a6a9a });
   for (let i = 0; i < lines.length; i++) for (let b = 0; b < CFG.blocks; b++) {
     const c = first + b * CFG.pitch;
     for (const alongX of [false, true]) {
@@ -541,20 +550,30 @@ export function buildWorld(surfaces: SurfaceMaterials): World {
       if (r() < 0.16 && i > 0 && i < lines.length - 1) {
         // Остановка.
         const pos = c + 8, side = r() < 0.5 ? -1 : 1, a = lines[i] + side * 4.55;
-        const stop = lambert({ color: 0x3a6a9a });
         if (alongX) { box(pos, 1.25, a, 3, 2.5, 0.1, stop, true); box(pos, 2.55, a - side * 0.6, 3.2, 0.1, 1.4, metal); bench(pos, a - side * 0.5, true); lootSites.push({ x: pos + 2.2, z: a - side * 0.6 }); }
         else { box(a, 1.25, pos, 0.1, 2.5, 3, stop, true); box(a - side * 0.6, 2.55, pos, 1.4, 0.1, 3.2, metal); bench(a - side * 0.5, pos, false); lootSites.push({ x: a - side * 0.6, z: pos + 2.2 }); }
       }
     }
   }
+  const streetSections = new Map<string, THREE.Object3D[]>();
+  for (const object of scene.children.slice(firstFurniture)) {
+    const { x, z } = object.position;
+    const key = `${Math.floor(x / 22)},${Math.floor(z / 22)}`;
+    const list = streetSections.get(key) ?? [];
+    list.push(object);
+    streetSections.set(key, list);
+  }
+  for (const list of streetSections.values()) batchOpaque(scene, list);
 
   // ───────── Фонари ─────────
-  const lamps: Lamp[] = [];
+  type LampHead = Lamp & { angle: number; lit: boolean; slot: number; batch?: THREE.InstancedMesh };
+  const lamps: LampHead[] = [];
   const poleMat = lambert({ color: 0x2a2a30 });
   const poleGeo = new THREE.CylinderGeometry(0.06, 0.08, 4.6, 6);
   const armGeo = new THREE.BoxGeometry(1.1, 0.08, 0.08);
   const headGeo = new THREE.BoxGeometry(0.35, 0.12, 0.25);
   const poles = new Map<THREE.Group, THREE.BufferGeometry[]>();
+  const fixtures = new Map<THREE.Group, LampHead[]>();
   const addLamp = (x: number, z: number, dx: number, dz: number) => {
     if (Math.abs(z) < 3 && x > 20 && x < 25) return; // не загораживать вход в магазин
     const ix = THREE.MathUtils.clamp(Math.round((x - first) / CFG.pitch), 0, CFG.blocks - 1);
@@ -563,12 +582,13 @@ export function buildWorld(surfaces: SurfaceMaterials): World {
     const pieces = poles.get(group) ?? [];
     pieces.push(poleGeo.clone().translate(x, 2.3, z), armGeo.clone().rotateY(dz ? Math.PI / 2 : 0).translate(x + dx * .5, 4.55, z + dz * .5));
     poles.set(group, pieces);
-    const head = new THREE.Mesh(headGeo, new THREE.MeshBasicMaterial({ color: 0xcfe2ff }));
-    head.position.set(x + dx, 4.45, z + dz);
-    if (dz) head.rotation.y = Math.PI / 2;
-    group.add(head);
     const k = r();
-    lamps.push({ x, z, lx: x + dx, lz: z + dz, head, mode: k < 0.3 ? 'off' : k < 0.55 ? 'flicker' : 'on', phase: r() * 10 });
+    const heads = fixtures.get(group) ?? [];
+    const lamp: LampHead = { x, z, lx: x + dx, lz: z + dz, angle: dz ? Math.PI / 2 : 0, lit: false, slot: heads.length,
+      mode: k < 0.3 ? 'off' : k < 0.55 ? 'flicker' : 'on', phase: r() * 10 };
+    lamps.push(lamp);
+    heads.push(lamp);
+    fixtures.set(group, heads);
     solid(x, z, 0.24, 0.24);
   };
   for (let i = 0; i < lines.length; i++) for (let b = 0; b < CFG.blocks; b++) {
@@ -581,6 +601,21 @@ export function buildWorld(surfaces: SurfaceMaterials): World {
   }
   poles.forEach((pieces, group) => consolidate(group, poleMat, pieces));
   poleGeo.dispose(); armGeo.dispose();
+  const darkHead = hex('#3a3c42'), brightHead = hex('#ffdbab').multiplyScalar(2.35);
+  const headMat = new THREE.MeshBasicMaterial();
+  fixtures.forEach((members, group) => {
+    const heads = new THREE.InstancedMesh(headGeo, headMat, members.length);
+    const matrix = new THREE.Matrix4();
+    for (const lamp of members) {
+      lamp.batch = heads;
+      heads.setMatrixAt(lamp.slot, matrix.makeRotationY(lamp.angle).setPosition(lamp.lx, 4.45, lamp.lz));
+      heads.setColorAt(lamp.slot, darkHead);
+    }
+    heads.instanceMatrix.needsUpdate = true;
+    heads.instanceColor!.setUsage(THREE.DynamicDrawUsage);
+    heads.computeBoundingBox();
+    group.add(heads);
+  });
   const wire: number[] = [];
   const span2 = (a: Lamp, b: Lamp) => { for (let k = 0; k < 6; k++) { const t0 = k / 6, t1 = (k + 1) / 6, sag = (t: number) => 4.6 - Math.sin(t * Math.PI) * 0.9; wire.push(a.x + (b.x - a.x) * t0, sag(t0), a.z + (b.z - a.z) * t0, a.x + (b.x - a.x) * t1, sag(t1), a.z + (b.z - a.z) * t1); } };
   for (let k = 0; k + 2 < lamps.length; k++) { const a = lamps[k], b = lamps[k + 2]; if (Math.hypot(a.x - b.x, a.z - b.z) < 40) span2(a, b); }
@@ -604,7 +639,10 @@ export function buildWorld(surfaces: SurfaceMaterials): World {
   scene.add(halos);
   const haloPose = new THREE.Object3D();
   const haloDirection = new THREE.Vector3();
-  for (const { group } of blocks) freezeTransforms(group);
+  for (const { group, bounds } of blocks) {
+    freezeTransforms(group);
+    bounds.setFromObject(group).expandByScalar(.26);
+  }
 
   // ───────── Небо ─────────
   const N = 320;
@@ -701,16 +739,19 @@ export function buildWorld(surfaces: SurfaceMaterials): World {
   };
   setTime(0);
 
-  const update = (t: number, cam: THREE.Vector3, streetVisible: boolean) => {
+  const lit: Array<{ l: Lamp; d: number }> = [];
+  const update = (t: number, cam: THREE.Vector3, streetVisible: boolean, view: THREE.Frustum | null) => {
     windClock.value = t;
     wet.elapsed.value = t;
     const drawDistance = fog.far + 26;
     for (const b of blocks) {
       const distance = (b.x - cam.x) ** 2 + (b.z - cam.z) ** 2;
-      b.group.visible = streetVisible && distance < drawDistance ** 2;
+      b.group.visible = streetVisible && distance < drawDistance ** 2 && (!view || view.intersectsBox(b.bounds));
+      if (!b.group.visible) continue;
+      for (const shell of b.shells) updateFacade(shell, view ? cam : null);
       b.cover.visible = distance < (economy ? 34 : 55) ** 2;
       const [near, far] = b.crowns;
-      if (near && far && b.group.visible) {
+      if (near && far) {
         const reach = (economy ? 31 : 52) + (near.visible ? 4 : 0);
         near.visible = distance <= reach * reach;
         far.visible = !near.visible;
@@ -719,11 +760,18 @@ export function buildWorld(surfaces: SurfaceMaterials): World {
     sun.target.position.set(Math.round(cam.x), 0, Math.round(cam.z));
     sun.position.copy(sun.target.position).addScaledVector(sunDir, 70);
     const night = day < 0.3;
-    const lit: Array<{ l: Lamp; d: number }> = [];
+    lit.length = 0;
     for (const l of lamps) {
       const on = night && (l.mode === 'on' || (l.mode === 'flicker' && Math.sin(t * 7 + l.phase) + Math.sin(t * 23 + l.phase * 3) > -0.6));
-      (l.head.material as THREE.MeshBasicMaterial).color.setHex(on ? 0xffdbab : 0x3a3c42).multiplyScalar(on ? 2.35 : 1);
-      if (on) lit.push({ l, d: (l.lx - cam.x) ** 2 + (l.lz - cam.z) ** 2 });
+      if (l.lit !== on && l.batch) {
+        l.lit = on;
+        l.batch.setColorAt(l.slot, on ? brightHead : darkHead);
+        l.batch.instanceColor!.needsUpdate = true;
+      }
+      if (on) {
+        const d = (l.lx - cam.x) ** 2 + (l.lz - cam.z) ** 2;
+        if (d < 44 ** 2) lit.push({ l, d });
+      }
     }
     lit.sort((a, b) => a.d - b.d);
     const reflection = lit[0];
@@ -731,8 +779,8 @@ export function buildWorld(surfaces: SurfaceMaterials): World {
       reflection ? 1 - THREE.MathUtils.smoothstep(reflection.d, 25 ** 2, 38 ** 2) : 0);
     pool.forEach((p, i) => {
       const it = lit[i];
-      p.visible = night && (!economy || i === 0);
-      if (p.visible && it && it.d < 36 * 36) { p.position.set(it.l.lx, 4.2, it.l.lz); p.intensity = 22; } else p.intensity = 0;
+      p.visible = !!it && it.d < 36 * 36 && (!economy || i === 0);
+      if (p.visible && it) { p.position.set(it.l.lx, 4.2, it.l.lz); p.intensity = 22; }
     });
     halos.count = 0;
     for (let i = 0; i < Math.min(lit.length, 6); i++) {
@@ -767,9 +815,62 @@ export function buildWorld(surfaces: SurfaceMaterials): World {
   };
 }
 
+/** Объединяем мелкие неподвижные детали с одним материалом внутри квартала. */
+function batchOpaque(parent: THREE.Object3D, candidates: readonly THREE.Object3D[]) {
+  const batches = new Map<string, THREE.Mesh<THREE.BufferGeometry, THREE.Material>[]>();
+  for (const object of candidates) {
+    const mesh = object as THREE.Mesh<THREE.BufferGeometry, THREE.Material>;
+    if (!mesh.isMesh || mesh.children.length || Array.isArray(mesh.material) || mesh.material.transparent || !mesh.geometry.index) continue;
+    const casts = mesh.position.y > .12 || parent.type !== 'Scene';
+    const key = `${mesh.material.id}:${casts}:${Object.keys(mesh.geometry.attributes).sort().join(',')}`;
+    const group = batches.get(key) ?? [];
+    group.push(mesh);
+    batches.set(key, group);
+  }
+  for (const group of batches.values()) {
+    if (group.length < 2) continue;
+    const geometries = group.map(mesh => {
+      mesh.updateMatrix();
+      return mesh.geometry.clone().applyMatrix4(mesh.matrix);
+    });
+    const merged = mergeGeometries(geometries);
+    geometries.forEach(geometry => geometry.dispose());
+    if (!merged) continue;
+    const result = new THREE.Mesh(merged, group[0].material);
+    result.castShadow = group[0].position.y > .12 || parent.type !== 'Scene';
+    parent.add(result);
+    parent.remove(...group);
+    freezeTransforms(result);
+  }
+}
+
 function facadeShell(w: number, h: number, d: number, materials: THREE.Material[]) {
   const geometry = new THREE.BoxGeometry(w, h, d);
   geometry.clearGroups();
   for (let side = 0; side < 3; side++) geometry.addGroup(side * 12, 12, side);
-  return new THREE.Mesh(geometry, materials);
+  const mesh = new THREE.Mesh(geometry, materials);
+  mesh.userData.facadeMask = -1;
+  return mesh;
+}
+
+/** Непрозрачные коробки закрывают собственные задние грани. Теневая камера использует всю коробку. */
+function updateFacade(mesh: THREE.Mesh<THREE.BoxGeometry>, camera: THREE.Vector3 | null) {
+  const g = mesh.geometry;
+  const { width, height, depth } = g.parameters;
+  const { x, y, z } = mesh.position;
+  let mask = -1;
+  if (camera) {
+    const px = camera.x - x, py = camera.y - y, pz = camera.z - z;
+    mask = (px >= width / 2 - .04 ? 1 : 0) | (px <= -width / 2 + .04 ? 2 : 0)
+      | (py >= height / 2 - .04 ? 4 : 0) | (py <= -height / 2 + .04 ? 8 : 0)
+      | (pz >= depth / 2 - .04 ? 16 : 0) | (pz <= -depth / 2 + .04 ? 32 : 0);
+  }
+  if (mesh.userData.facadeMask === mask) return;
+  mesh.userData.facadeMask = mask;
+  g.clearGroups();
+  if (mask === -1) {
+    for (let side = 0; side < 3; side++) g.addGroup(side * 12, 12, side);
+  } else {
+    for (let side = 0; side < 6; side++) if (mask & (1 << side)) g.addGroup(side * 6, 6, side >> 1);
+  }
 }

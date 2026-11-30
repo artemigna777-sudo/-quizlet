@@ -17,7 +17,7 @@ import type { SurfaceMaterials } from './surface-materials';
 import { paintedBlocks, plankFloor } from './surfaces';
 
 export interface Spot {
-  id: string; kind: 'note' | 'item' | 'gate' | 'loot' | 'drop' | 'bed' | 'bench' | 'talk' | 'tape' | 'deck' | 'pipe' | 'season' | 'bus-door' | 'street'; home?: HomeId; room: Room; at: Vec2;
+  id: string; kind: 'note' | 'item' | 'gate' | 'loot' | 'drop' | 'bed' | 'bench' | 'talk' | 'tape' | 'deck' | 'pipe' | 'season' | 'case' | 'bus-door' | 'street'; home?: HomeId; room: Room; at: Vec2;
   title: string; text: string; mesh: THREE.Object3D | null; loot?: LootKind; photo?: string; elevation?: number;
 }
 export interface Homes {

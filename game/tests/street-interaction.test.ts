@@ -12,10 +12,10 @@ const actors = () => new Enemies(new THREE.Scene(), () => new Actor(new THREE.Gr
 
 describe('взаимодействия с окружением', () => {
   it('мигрирует старые сохранения и ограничивает число бутылок', () => {
-    expect(readStreetState(undefined)).toEqual({ bottles: 0, searched: [], powered: [], serviceOpen: false });
+    expect(readStreetState(undefined)).toEqual({ bottles: 0, searched: [], powered: [], moved: [], serviceOpen: false });
     expect(readStreetState({
       bottles: 92.7, searched: ['yard-box', 9, 'yard-box'], powered: ['shop-power', null], serviceOpen: true,
-    })).toEqual({ bottles: 3, searched: ['yard-box'], powered: ['shop-power'], serviceOpen: true });
+    })).toEqual({ bottles: 3, searched: ['yard-box'], powered: ['shop-power'], moved: [], serviceOpen: true });
   });
 
   it('направляет эхо к удару бутылки, когда игрок вне поля зрения', () => {

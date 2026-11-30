@@ -5,11 +5,10 @@ import type { Vec2 } from './config';
 import { canvasTex, freezeTransforms } from './gfx';
 import type { Spot } from './homes';
 import { rng, type Box } from './logic';
+import { CIRCUITS, DISTRICTS, FIXTURES, GLASS, type Reward, type StreetKind } from './street-sites';
 
 export const BOTTLE_LIMIT = 3;
-export type StreetKind = 'stash' | 'bottles' | 'switch' | 'cover' | 'door';
-type Reward = 'food' | 'water' | 'parts';
-export interface StreetState { bottles: number; searched: string[]; powered: string[]; serviceOpen: boolean }
+export interface StreetState { bottles: number; searched: string[]; powered: string[]; moved: string[]; serviceOpen: boolean }
 interface Fixture {
   id: string; kind: StreetKind; title: string; at: Vec2; position: Vec2; district: number;
   reward?: Reward; note?: string; yaw?: number;
@@ -18,52 +17,13 @@ interface Doorway { at: Vec2; box: Box; setOpen(open: boolean): void }
 
 export function readStreetState(raw: unknown): StreetState {
   const data = (raw && typeof raw === 'object' ? raw : {}) as Partial<StreetState>;
-  const keys = (values: unknown) => Array.isArray(values) ? [...new Set(values.filter((value): value is string => typeof value === 'string'))].slice(0, 40) : [];
+  const keys = (values: unknown) => Array.isArray(values) ? [...new Set(values.filter((value): value is string => typeof value === 'string'))].slice(0, 112) : [];
   const bottles = Number.isFinite(data.bottles) ? THREE.MathUtils.clamp(Math.trunc(data.bottles!), 0, BOTTLE_LIMIT) : 0;
-  return { bottles, searched: keys(data.searched), powered: keys(data.powered), serviceOpen: data.serviceOpen === true };
+  return { bottles, searched: keys(data.searched), powered: keys(data.powered), moved: keys(data.moved), serviceOpen: data.serviceOpen === true };
 }
 
-const DISTRICTS = [
-  { name: 'Двор', x: 0, z: 0 },
-  { name: 'Магазин', x: 32, z: 0 },
-  { name: 'Дом 12', x: 36, z: -28 },
-  { name: 'Мастерская', x: 70, z: -33 },
-  { name: 'Депо', x: 72, z: 0 },
-];
-type Pick = [id: string, kind: StreetKind, title: string, district: number, x: number, z: number, yaw?: number, reward?: Reward, note?: string];
-const FIXTURES: Pick[] = [
-  ['yard-box','stash','Ящик под объявлением',0,4.15,5.0,0,'parts','«Тузика не запирайте. Если опять услышите, как он скребётся с двух сторон сразу, открывайте только со двора».'],
-  ['yard-soda','bottles','Тара из-под лимонада',0,-2.25,3.5],
-  ['yard-power','switch','Щиток двора',0,3.32,11.75,Math.PI / 2],
-  ['yard-cover','cover','Шкаф дворника',0,-3.27,3.0,Math.PI / 2],
-  ['shop-box','stash','Ящик под накладными',1,37.75,-.65,-Math.PI / 2,'food','Накладная под крышкой заляпана вареньем. Подпись кассира стоит дважды, второй раз — поверх его завтрашней смены.'],
-  ['shop-soda','bottles','Пустые бутылки',1,27.47,-2.0],
-  ['shop-power','switch','Щиток магазина',1,25.46,-1.42,Math.PI / 2],
-  ['shop-cover','cover','Шкаф продавцов',1,37.92,3.6,-Math.PI / 2],
-  ['house-box','stash','Ящик под домофоном',2,38.52,-29.15,0,'water','«Не чинить. Домофон снова звонит в седьмую квартиру. На стояке одиннадцать проводов, на лестнице шесть дверей».'],
-  ['house-soda','bottles','Бутылки у подъезда',2,32.5,-29.25],
-  ['house-cover','cover','Шкаф для метёл',2,39.72,-28.84,0],
-  ['shopkeeper-box','stash','Посылка у входа',3,65.7,-32.73,0,'parts','«В ремонт: два звонка. Первый звонит при подключении. Второй просит снять трубку, хотя провода обрезаны».'],
-  ['work-soda','bottles','Бутылки мастерской',3,71.0,-32.45],
-  ['work-power','switch','Щиток мастерской',3,67.15,-33.03,0],
-  ['depot-box','stash','Инструментальный ящик',4,64.98,8.67,0,'parts','На задании мастера: «Поменять задние стёкла. Снаружи чистые. Отпечатки ладоней появились между слоями».'],
-  ['depot-water','stash','Бак дежурного',4,69.90,7.17,0,'water'],
-  ['depot-soda','bottles','Тара у остановки',4,70.67,10.72],
-  ['depot-cover','cover','Шкаф кондуктора',4,64.80,6.5,0],
-];
-const GLASS: ReadonlyArray<{ x: number; z: number; w: number; d: number; district: number }> = [
-  { x: 1.66, z: 4.45, w: 1.43, d: .93, district: 0 },
-  { x: 25.96, z: 3.48, w: 1.18, d: 2.1, district: 1 },
-  { x: 36.84, z: -27.21, w: 1.51, d: .81, district: 2 },
-  { x: 68.62, z: -31.86, w: .95, d: .79, district: 3 },
-  { x: 67.96, z: 4.37, w: 1.8, d: 1.05, district: 4 },
-];
-const CIRCUITS = [
-  { id: 'yard-power', x: 1.93, z: 6.09, y: 2.57, floor: .075, width: 5.1, color: 0xffb76c },
-  { id: 'shop-power', x: 30.9, z: 1.7, y: 2.95, floor: .078, width: 5.7, color: 0xb1dfe0 },
-  { id: 'work-power', x: 69, z: -32.14, y: 2.37, floor: .072, width: 4.15, color: 0xffba74 },
-];
 const directions = (point: Vec2, yaw: number, length: number): Vec2 => ({ x: point.x + Math.sin(yaw) * length, z: point.z + Math.cos(yaw) * length });
+const CART_MOVE = 1.57;
 
 export function buildStreetInteractions(scene: THREE.Scene, boxes: Box[], doorway: Doorway, ballistics: Ballistics) {
   const districts = DISTRICTS.map(({ name }) => {
@@ -100,10 +60,15 @@ export function buildStreetInteractions(scene: THREE.Scene, boxes: Box[], doorwa
   const fixtures = new Map<string, Fixture>();
   const models = new Map<string, { root: THREE.Group; moving?: THREE.Object3D }>();
   const bodies: THREE.BufferGeometry[][] = DISTRICTS.map(() => []);
+  const carts = new Map<string, { initial: Box; shifted: Box; current: Box }>();
+  const alarms = new Map<string, number>();
+  const recharging = new Map<string, number>();
   const spots: Spot[] = [];
   for (const [id, kind, title, district, x, z, yaw = 0, reward, note] of FIXTURES) {
     const position = { x, z };
-    const at = directions(position, yaw, kind === 'stash' ? .36 : kind === 'cover' ? .72 : kind === 'switch' ? .18 : .04);
+    const reach = kind === 'cover' ? .72 : kind === 'stash' ? .36 : kind === 'cart' ? CART_MOVE / 2 : .19;
+    let at = directions(position, yaw, reach);
+    if (kind === 'cart') at = directions(at, yaw - Math.PI / 2, .99);
     const fixture: Fixture = { id, kind, title, at, position, district, yaw, reward, note };
     fixtures.set(id, fixture);
     const root = new THREE.Group();
@@ -152,7 +117,7 @@ export function buildStreetInteractions(scene: THREE.Scene, boxes: Box[], doorwa
       moving = joined(geometry(0xa7a096, 0, 0, .083, .081, .06, .156));
       moving.position.set(0, 1.19, .098);
       root.add(moving);
-    } else {
+    } else if (kind === 'cover') {
       const width = .87, depth = .73, h = 1.98;
       root.add(joined(
         geometry(0x535e56, -.42, h / 2, 0, .09, h, depth),
@@ -165,6 +130,74 @@ export function buildStreetInteractions(scene: THREE.Scene, boxes: Box[], doorwa
         geometry(0x394542, .30, 1.285, .351, .23, .26, .04),
         geometry(0xb6a083, .19, 1.064, .385, .035, .12, .033),
       ));
+    } else if (kind === 'aid') {
+      root.add(joined(
+        geometry(0x57655a, 0, .25, -.045, .12, .48, .11),
+        geometry(0xd6d1bb, 0, .52, 0, .52, .33, .25),
+        geometry(0x69675b, 0, .65, .04, .19, .041, .25),
+      ));
+      const lid = new THREE.Group();
+      lid.position.set(0, .52, .128);
+      lid.add(joined(
+        geometry(0xe8dfcc, 0, 0, .019, .51, .315, .045),
+        geometry(0xa74539, 0, 0, .047, .162, .051, .013),
+        geometry(0xa74539, 0, 0, .048, .051, .161, .015),
+      ));
+      root.add(lid);
+      moving = lid;
+    } else if (kind === 'tap') {
+      root.add(joined(
+        geometry(0x3a4e48, 0, .34, -.05, .42, .64, .24),
+        geometry(0x7c9282, 0, .72, -.02, .42, .12, .31),
+        geometry(0x9b9b80, 0, .66, .184, .091, .082, .23),
+        geometry(0x929476, 0, .599, .27, .091, .139, .078),
+        geometry(0x3d573e, 0, .26, .166, .28, .055, .30),
+      ));
+      moving = joined(geometry(0xa85543, 0, .817, .16, .247, .034, .065));
+      root.add(moving);
+    } else if (kind === 'bell') {
+      root.add(joined(
+        geometry(0x3d4743, 0, .59, -.05, .13, 1.12, .12),
+        geometry(0x49574c, 0, 1.13, .05, .36, .36, .22),
+        geometry(0xb59959, 0, 1.18, .166, .266, .16, .035),
+        geometry(0x29342e, 0, .96, .156, .293, .15, .064),
+      ));
+      moving = joined(geometry(0xb2573c, 0, 0, .029, .085, .23, .063));
+      moving.position.set(0, 1.03, .196);
+      root.add(moving);
+    } else if (kind === 'listen') {
+      const edges = [-.24, -.12, 0, .12, .24].map(offset => geometry(0x343c36, offset, .58, .113, .058, .45, .055));
+      root.add(joined(
+        geometry(0x666a5d, 0, .575, 0, .71, .58, .217),
+        geometry(0x252f28, 0, .58, .102, .57, .455, .024),
+        geometry(0x4a554a, 0, .235, -.014, .64, .16, .24),
+        ...edges,
+      ));
+    } else if (kind === 'cart') {
+      root.add(joined(
+        geometry(0x757264, -.37, .04, CART_MOVE / 2, .085, .043, CART_MOVE + .67),
+        geometry(0x757264, .37, .04, CART_MOVE / 2, .085, .043, CART_MOVE + .67),
+        geometry(0x535d51, -.88, .41, CART_MOVE / 2, .08, .79, .12),
+        geometry(0xa27f51, -.88, .82, CART_MOVE / 2, .23, .057, .15),
+      ));
+      moving = joined(
+        geometry(0x587267, 0, .23, 0, 1.09, .16, .77),
+        geometry(0x948f72, 0, .319, -.014, 1.05, .032, .7),
+        geometry(0x576b61, -.5, .64, -.335, .058, .70, .086),
+        geometry(0x576b61, .5, .64, -.335, .058, .70, .086),
+        geometry(0x798579, 0, 1.015, -.335, 1.08, .089, .086),
+        geometry(0x2b342d, -.4, .12, -.261, .141, .20, .13),
+        geometry(0x2b342d, .4, .12, -.261, .141, .20, .13),
+        geometry(0x2b342d, -.4, .12, .252, .141, .20, .13),
+        geometry(0x2b342d, .4, .12, .252, .141, .20, .13),
+      );
+      root.add(moving);
+      const turn = Math.abs(Math.sin(yaw)) > .7;
+      const w = turn ? .39 : .55, d = turn ? .55 : .39;
+      const makeBox = (p: Vec2): Box => ({ minX: p.x - w, maxX: p.x + w, minZ: p.z - d, maxZ: p.z + d, maxY: 1.10 });
+      const initial = makeBox(position), shifted = makeBox(directions(position, yaw, CART_MOVE));
+      carts.set(id, { initial, shifted, current: initial });
+      boxes.push(initial);
     }
     if (kind === 'cover' || kind === 'stash') {
       const sideways = Math.abs(Math.sin(yaw)) > .7;
@@ -232,7 +265,7 @@ export function buildStreetInteractions(scene: THREE.Scene, boxes: Box[], doorwa
     spill.name = `Свет · ${circuit.id}`;
     scene.add(spill);
     freezeTransforms(spill);
-    const district = circuit.id === 'yard-power' ? 0 : circuit.id === 'shop-power' ? 1 : 3;
+    const { district } = circuit;
     const mounted = district === 1;
     const support = circuit.y - circuit.floor;
     const stand = joined(
@@ -280,15 +313,56 @@ export function buildStreetInteractions(scene: THREE.Scene, boxes: Box[], doorwa
       if (!moving) continue;
       const kind = fixtures.get(id)!.kind;
       if (kind === 'bottles') (moving as THREE.InstancedMesh).count = state.searched.includes(id) ? 3 : 4;
+      else if (kind === 'cart') {
+        const cart = carts.get(id)!;
+        const shifted = state.moved.includes(id);
+        const bounds = shifted ? cart.shifted : cart.initial;
+        if (bounds !== cart.current) {
+          const index = boxes.indexOf(cart.current);
+          if (index >= 0) boxes.splice(index, 1, bounds);
+          cart.current = bounds;
+        }
+        if (instant) moving.position.z = shifted ? CART_MOVE : 0;
+      }
       else if (instant) moving.rotation.x = targetAngle(id, kind);
     }
   };
   const targetAngle = (id: string, kind: StreetKind) => {
     if (kind === 'stash') return state.searched.includes(id) ? -1.2 : 0;
+    if (kind === 'aid') return state.searched.includes(id) ? -1.17 : 0;
+    if (kind === 'tap') return state.searched.includes(id) ? -.52 : .05;
+    if (kind === 'bell') return alarms.has(id) ? -.69 : .08;
     return state.powered.includes(id) ? -.63 : .59;
   };
   return {
     spots, sync, fixture: (id: string) => fixtures.get(id),
+    armed: (id: string) => alarms.has(id),
+    setAlarm(id: string) {
+      if (alarms.has(id)) { alarms.delete(id); return 'cancelled'; }
+      if (recharging.has(id)) return 'waiting';
+      alarms.set(id, 3.5);
+      return 'armed';
+    },
+    checkCart(id: string, actors: readonly Vec2[]) {
+      const cart = carts.get(id);
+      if (!cart) return false;
+      const a = cart.initial, b = cart.shifted;
+      const l = Math.min(a.minX, b.minX), r = Math.max(a.maxX, b.maxX);
+      const n = Math.min(a.minZ, b.minZ), f = Math.max(a.maxZ, b.maxZ);
+      return !actors.some(p => p.x > l - .32 && p.x < r + .32 && p.z > n - .32 && p.z < f + .32);
+    },
+    takeRinging(dt: number): Vec2 | null {
+      for (const [id, rest] of recharging) {
+        if (rest > dt) recharging.set(id, rest - dt); else recharging.delete(id);
+      }
+      for (const [id, rest] of alarms) {
+        if (rest > dt) { alarms.set(id, rest - dt); continue; }
+        alarms.delete(id);
+        recharging.set(id, 10);
+        return fixtures.get(id)!.position;
+      }
+      return null;
+    },
     onGlass(p: Vec2, floor: number) {
       return floor < .18 && GLASS.some(g => Math.abs(p.x - g.x) < g.w * .5 && Math.abs(p.z - g.z) < g.d * .5);
     },
@@ -328,7 +402,7 @@ export function buildStreetInteractions(scene: THREE.Scene, boxes: Box[], doorwa
       tossed.rotation.z += dt * 4;
       return null;
     },
-    reset() { flight = 0; tossed.visible = false; },
+    reset() { flight = 0; tossed.visible = false; alarms.clear(); recharging.clear(); },
     update(dt: number, camera: THREE.Vector3, streetVisible: boolean) {
       age += dt;
       for (const [i,district] of DISTRICTS.entries()) {
@@ -339,15 +413,20 @@ export function buildStreetInteractions(scene: THREE.Scene, boxes: Box[], doorwa
       gateAngle = THREE.MathUtils.lerp(gateAngle, state.serviceOpen ? .03 : Math.PI / 2, rate);
       gate.rotation.y = gateAngle;
       for (const [id, { root, moving }] of models) {
-        if (!root.parent?.visible || !moving || root.userData.kind === 'bottles') continue;
-        const target = targetAngle(id, fixtures.get(id)!.kind);
-        moving.rotation.x = THREE.MathUtils.lerp(moving.rotation.x, target, rate);
+        if (!moving || root.userData.kind === 'bottles') continue;
+        const k = root.parent?.visible ? rate : 1;
+        if (root.userData.kind === 'cart') {
+          const target = state.moved.includes(id) ? CART_MOVE : 0;
+          moving.position.z = THREE.MathUtils.lerp(moving.position.z, target, k);
+        } else {
+          moving.rotation.x = THREE.MathUtils.lerp(moving.rotation.x, targetAngle(id, fixtures.get(id)!.kind), k);
+        }
       }
       let closest: typeof practicals[number] | undefined;
       let best = 10.5 ** 2;
-      for (const [i, c] of practicals.entries()) {
+      for (const c of practicals) {
         const d = (camera.x - c.x) ** 2 + (camera.z - c.z) ** 2;
-        const active = state.powered.includes(c.id) && (streetVisible || i === 1);
+        const active = state.powered.includes(c.id) && (streetVisible || c.district === 1);
         c.spill.visible = active && d < 18 ** 2;
         c.emitter.material.color.setHex(active ? c.color : 0x373a32).multiplyScalar(active ? 2.3 : 1);
         if (active && d < best) { closest = c; best = d; }

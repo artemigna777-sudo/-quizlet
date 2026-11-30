@@ -12,12 +12,61 @@ export function rng(seed: number) {
 
 export interface Box { minX: number; maxX: number; minZ: number; maxZ: number; minY?: number; maxY?: number }
 
+const CELL = 8;
+const cell = (value: number) => Math.floor(value / CELL);
+const NO_BOXES: readonly Box[] = [];
+
+/** Все двери меняют список через push/splice. Индекс пересобирается при следующем запросе. */
+export class CityColliders extends Array<Box> {
+  static get [Symbol.species]() { return Array; }
+  private cells: Map<string, Box[]> | null = null;
+  private indexedLength = -1;
+
+  override push(...boxes: Box[]) {
+    this.cells = null;
+    return super.push(...boxes);
+  }
+  override splice(start: number, count?: number, ...replacements: Box[]): Box[] {
+    this.cells = null;
+    return arguments.length === 1 ? super.splice(start) : super.splice(start, count ?? 0, ...replacements);
+  }
+  private rebuild() {
+    const cells = new Map<string, Box[]>();
+    for (const box of this) {
+      for (let x = cell(box.minX); x <= cell(box.maxX); x++) for (let z = cell(box.minZ); z <= cell(box.maxZ); z++) {
+        const key = `${x},${z}`;
+        const bucket = cells.get(key);
+        if (bucket) bucket.push(box); else cells.set(key, [box]);
+      }
+    }
+    this.cells = cells;
+    this.indexedLength = this.length;
+    return cells;
+  }
+  around(left: number, right: number, back: number, front: number): Iterable<Box> {
+    const a = cell(left), b = cell(right), c = cell(back), d = cell(front);
+    if ((b - a + 1) * (d - c + 1) > 30) return this;
+    const cells = this.cells && this.indexedLength === this.length ? this.cells : this.rebuild();
+    if (a === b && c === d) return cells.get(`${a},${c}`) ?? NO_BOXES;
+    const result = new Set<Box>();
+    for (let x = a; x <= b; x++) for (let z = c; z <= d; z++) {
+      const bucket = cells.get(`${x},${z}`);
+      if (bucket) for (const box of bucket) result.add(box);
+    }
+    return result;
+  }
+}
+
+export function collisionCandidates(boxes: readonly Box[], left: number, right: number, back: number, front: number) {
+  return boxes instanceof CityColliders ? boxes.around(left, right, back, front) : boxes;
+}
+
 /** Отрезок и прямоугольник с запасом под корпус. */
 export function clearWalk(a: Vec2, b: Vec2, radius: number, boxes: readonly Box[]): boolean {
   const left = Math.min(a.x, b.x) - radius, right = Math.max(a.x, b.x) + radius;
   const back = Math.min(a.z, b.z) - radius, front = Math.max(a.z, b.z) + radius;
   const dx = b.x - a.x, dz = b.z - a.z;
-  for (const box of boxes) {
+  for (const box of collisionCandidates(boxes, left, right, back, front)) {
     if (box.minX > right || box.maxX < left || box.minZ > front || box.maxZ < back) continue;
     let enter = 0, exit = 1;
     if (dx) { const s = (box.minX - radius - a.x) / dx, e = (box.maxX + radius - a.x) / dx; enter = Math.max(enter, Math.min(s, e)); exit = Math.min(exit, Math.max(s, e)); }
@@ -35,7 +84,11 @@ export function walkPath(from: Vec2, goal: Vec2, radius: number, boxes: readonly
   const oz = from.z - Math.ceil((Math.max(0, from.z - goal.z) + pad) / step) * step;
   const cols = Math.ceil((Math.max(from.x, goal.x) + pad - ox) / step);
   const rows = Math.ceil((Math.max(from.z, goal.z) + pad - oz) / step);
-  const local = boxes.filter((b) => b.minX < ox + cols * step && b.maxX > ox && b.minZ < oz + rows * step && b.maxZ > oz);
+  const right = ox + cols * step, far = oz + rows * step;
+  const local = new CityColliders();
+  for (const b of collisionCandidates(boxes, ox, right, oz, far)) {
+    if (b.minX < right && b.maxX > ox && b.minZ < far && b.maxZ > oz) local.push(b);
+  }
   const point = (id: number): Vec2 => ({ x: ox + id % cols * step, z: oz + Math.floor(id / cols) * step });
   const distance = (p: Vec2) => Math.hypot(goal.x - p.x, goal.z - p.z);
   const start = Math.round((from.x - ox) / step) + cols * Math.round((from.z - oz) / step);
@@ -96,6 +149,15 @@ export function walkPath(from: Vec2, goal: Vec2, radius: number, boxes: readonly
 /** Вытолкнуть круг (x, z, r) из прямоугольников; возвращает исправленную точку. */
 export function resolveCircle(p: Vec2, r: number, boxes: readonly Box[]): Vec2 {
   let { x, z } = p;
+  // Обычный шаг без столкновения не обходит всю карту. При контакте сохраняем порядок выталкивания.
+  if (boxes instanceof CityColliders) {
+    let collides = false;
+    for (const b of boxes.around(x - r, x + r, z - r, z + r)) {
+      const dx = Math.max(b.minX - x, x - b.maxX, 0), dz = Math.max(b.minZ - z, z - b.maxZ, 0);
+      if (dx * dx + dz * dz < r * r) { collides = true; break; }
+    }
+    if (!collides) return { x, z };
+  }
   for (let pass = 0; pass < 2; pass++) {
     for (const b of boxes) {
       if (x < b.minX - r || x > b.maxX + r || z < b.minZ - r || z > b.maxZ + r) continue;

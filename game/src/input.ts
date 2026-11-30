@@ -2,6 +2,8 @@
  * Управление. Компьютер: WASD/стрелки, мышь (захват курсора), Shift — бег, F — фонарик, Q — ладонь, E — действие.
  * Телефон: левая половина экрана — джойстик, правая — обзор; кнопки на экране.
  */
+const ACTION_KEYS = new Set(['KeyC', 'KeyE', 'KeyF', 'KeyG', 'KeyM', 'KeyX', 'Digit1', 'Digit2', 'Space', 'Escape']);
+
 export class Input {
   moveX = 0; // вправо
   moveZ = 0; // вперёд
@@ -17,9 +19,12 @@ export class Input {
   private look: { id: number; x: number; y: number } | null = null;
   readonly touch = matchMedia('(pointer: coarse)').matches;
   locked = false;
+  get active() {
+    return this.keys.size > 0 || this.pressed.size > 0 || !!this.joy || !!this.look || this.lookDX !== 0 || this.lookDY !== 0;
+  }
 
   constructor(private canvas: HTMLCanvasElement, private stick: HTMLElement) {
-    addEventListener('keydown', (e) => { if (!e.repeat) this.pressed.add(e.code); this.keys.add(e.code); });
+    addEventListener('keydown', (e) => { if (!e.repeat && ACTION_KEYS.has(e.code)) this.pressed.add(e.code); this.keys.add(e.code); });
     addEventListener('keyup', (e) => this.keys.delete(e.code));
     addEventListener('blur', () => this.keys.clear());
     document.addEventListener('pointerlockchange', () => { this.locked = document.pointerLockElement === canvas; });

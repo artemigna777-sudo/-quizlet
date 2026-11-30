@@ -171,7 +171,7 @@ html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:syste
   <p>Ты не помнишь, кто ты. Город пуст. Рядом — только пёс со шрамом. На ошейнике: «Тузик».<br>Днём ищи еду, воду и чужие вещи. Ночью — прячься или дерись.</p>
   <small id="replayLabel" hidden>Повтор сезона · отдельное сохранение</small>
   <button class="go" id="start" disabled>ЗАГРУЗКА…</button>
-  <div id="menuSaves"><button class="ghost" id="replaySeason" hidden>Переиграть сезон 2</button><button class="ghost" id="reset" style="display:none">Начать заново</button></div>
+  <div id="menuSaves"><button class="ghost" id="replaySeason" hidden>Переиграть сезон 2</button><button class="ghost" id="replaySeason3" hidden>Играть с сезона 3</button><button class="ghost" id="reset" style="display:none">Начать заново</button></div>
   <small id="ios" style="display:none;color:#ffd9a0">Чтобы убрать панель Safari и играть на весь экран: «Поделиться» → «На экран „Домой“» и открой игру с иконки. Прогресс там начнётся заново.</small>
   <small id="help"></small>
   <small><a href="./sfx/credits.txt" target="_blank" rel="noopener" style="color:inherit">Авторы звука</a></small>
@@ -220,6 +220,22 @@ html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:syste
       </div>
       <div class="relay-cable" id="relayCable" hidden></div>
       <button type="button" id="relayPlug" aria-label="Штекер коммутатора"><i></i><span>Штекер</span></button>
+    </div>
+  </div>
+  <div id="sorting" class="instrument-deck" hidden>
+    <div class="sort-panel">
+      <ul id="caseDeductions" aria-label="Найденные отметки"></ul>
+      <div id="sortBags" role="group" aria-label="Мешки на столе"></div>
+      <button id="sortCheck" class="instrument-button" type="button" disabled>Сверить отметки</button>
+    </div>
+  </div>
+  <div id="pumping" class="instrument-deck" hidden>
+    <div class="pump-panel">
+      <div class="pump-reading"><span>ПОДАЧА</span><output id="pumpA"></output><meter id="pumpGaugeA" aria-label="Давление подачи" min="0" max="10" low="3" high="5" optimum="4"></meter><small>Норма 4</small></div>
+      <div class="pump-reading"><span>ОТВОД</span><output id="pumpB"></output><meter id="pumpGaugeB" aria-label="Давление отвода" min="0" max="10" low="4" high="6" optimum="5"></meter><small>Норма 5</small></div>
+      <label>Впуск <input id="pumpFeed" type="range" min="0" max="5" value="1" step="1"></label>
+      <label>Обратка <input id="pumpDrain" type="range" min="0" max="5" value="1" step="1"></label>
+      <button id="pumpEngage" class="instrument-button" type="button" disabled>Подать на затвор</button>
     </div>
   </div>
   <footer><p id="instrumentHint"></p><output id="instrumentStatus" aria-live="polite"></output></footer>

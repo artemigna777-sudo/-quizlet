@@ -22,7 +22,7 @@ export interface Ctx {
   player: Vec2; fwd: Vec2; running: boolean; moving: boolean; quiet: boolean; flash: boolean; night: boolean; indoors: boolean;
   elevated: boolean; dog: Vec2; boxes: readonly Box[]; nooks: readonly Vec2[]; area: Box | null; floorAt(p: Vec2): number;
   siege?: boolean; season?: boolean; noise?: Noise | null;
-  concealed?: boolean; illuminated?: boolean;
+  concealed?: boolean; illuminated?: boolean; visibleAnimations?: boolean;
 }
 export interface Tick { damage: number; screamed: boolean; near: boolean; died: Vec2[] }
 
@@ -89,11 +89,12 @@ export class Enemies {
       const e = this.list[i];
       const dx = c.player.x - e.pos.x, dz = c.player.z - e.pos.z;
       const d = Math.hypot(dx, dz) || .001;
+      const animate = !c.visibleAnimations || e.mesh.children[0].visible;
       if (e.hp <= 0 && !e.dead) out.died.push({ ...e.pos });
       if (e.dead || e.hp <= 0 || (!c.night && !e.forced) || d > 76) {
         if (!e.dead) { e.dead = true; e.actor.play('die', { once: true, speed: 2.2 }); }
         e.dying += dt;
-        e.actor.update(dt);
+        if (animate) e.actor.update(dt);
         e.mesh.position.y = c.floorAt(e.pos) - Math.max(0, e.dying - 1.7) * 1.6;
         if (e.dying > 2.4) { this.scene.remove(e.mesh); this.list.splice(i, 1); }
         continue;
@@ -181,7 +182,7 @@ export class Enemies {
       else if (speed > 3 && e.moveT > 0) e.actor.play('run', { speed: e.kind === 'screamer' ? 1.22 : 1 });
       else if (speed > 0 && e.moveT > 0) e.actor.play('walk', { speed: .75 });
       else e.actor.play('idle', { speed: e.kind === 'screamer' ? .25 : 1 });
-      e.actor.update(dt);
+      if (animate) e.actor.update(dt);
       e.mesh.position.set(e.pos.x, c.floorAt(e.pos), e.pos.z);
       e.mesh.rotation.y = e.dir;
     }

@@ -199,6 +199,12 @@ export class Sound {
     this.tone(187, 82, .16, volume, 'triangle', this.master);
     this.tone(670, 190, .14, volume * .42, 'sawtooth', this.master, .047);
   }
+  alarm(volume: number) {
+    for (const time of [0, .17, .39]) {
+      this.tone(1210, 1196, .20, .25 * volume, 'triangle', this.master, time);
+      this.tone(1977, 1890, .18, .13 * volume, 'sine', this.master, time);
+    }
+  }
   dry() { this.tone(900, 700, 0.03, 0.1, 'square'); }
   thud() { this.tone(140, 50, 0.14, 0.4, 'square'); }
   pain() { this.tone(110, 60, 0.3, 0.35, 'sawtooth', this.master); }

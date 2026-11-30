@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { canvasTex } from './gfx';
 import { facadeGlass, type Facade } from './facade';
-import type { Box } from './logic';
+import { collisionCandidates, type Box } from './logic';
 
 type Pane = { mesh: THREE.Mesh; bounds: THREE.Box3; hits: number; open: boolean };
 type Trail = { mesh: THREE.Mesh; start: THREE.Vector3; end: THREE.Vector3; age: number; duration: number };
@@ -60,7 +60,7 @@ export class Ballistics {
     const end = ray.at(range, new THREE.Vector3());
     const minX = Math.min(ray.origin.x, end.x), maxX = Math.max(ray.origin.x, end.x);
     const minZ = Math.min(ray.origin.z, end.z), maxZ = Math.max(ray.origin.z, end.z);
-    for (const b of boxes) {
+    for (const b of collisionCandidates(boxes, minX, maxX, minZ, maxZ)) {
       if (b.minX > maxX || b.maxX < minX || b.minZ > maxZ || b.maxZ < minZ) continue;
       this.bounds.min.set(b.minX, b.minY ?? 0, b.minZ);
       this.bounds.max.set(b.maxX, b.maxY ?? 2.9, b.maxZ);
