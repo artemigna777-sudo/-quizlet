@@ -49,25 +49,34 @@ export function streetWear() {
   map.minFilter = THREE.LinearMipmapLinearFilter;
   const material = new THREE.MeshBasicMaterial({ map, transparent: true, depthWrite: false, color: 0xffffff });
   const horizon = { value: new THREE.Color(0x9db1ba) }, elapsed = { value: 0 };
+  const lamp = { value: new THREE.Vector4() };
   material.onBeforeCompile = (shader) => {
     shader.uniforms.wetSky = horizon;
     shader.uniforms.wetTime = elapsed;
+    shader.uniforms.wetLamp = lamp;
     shader.vertexShader = 'varying vec3 wearAt;\n' + shader.vertexShader.replace('#include <worldpos_vertex>', /* glsl */`
       #include <worldpos_vertex>
       wearAt = (modelMatrix * vec4(transformed, 1.0)).xyz;
     `);
-    shader.fragmentShader = 'varying vec3 wearAt; uniform vec3 wetSky; uniform float wetTime;\n' + shader.fragmentShader.replace('#include <map_fragment>', /* glsl */`
+    shader.fragmentShader = 'varying vec3 wearAt; uniform vec3 wetSky; uniform float wetTime; uniform vec4 wetLamp;\n' + shader.fragmentShader.replace('#include <map_fragment>', /* glsl */`
       #include <map_fragment>
       if (vMapUv.x > .251 && vMapUv.x < .499 && diffuseColor.a > .01) {
         vec3 eye = normalize(cameraPosition - wearAt);
         float shallow = 1. - clamp(abs(eye.y), 0., 1.);
         float shine = shallow * shallow;
-        float ripple = sin(wearAt.z * 34. + wearAt.x * 1.85 + wetTime * .66) * .04;
-        diffuseColor.rgb = mix(diffuseColor.rgb, wetSky * (.61 + ripple), shine * .72);
+        float ripples = sin(wearAt.z * 27. + wearAt.x * 4.6 + wetTime * .74);
+        diffuseColor.rgb = mix(diffuseColor.rgb, wetSky * (.79 + ripples * .052), .18 + shine * .64);
+        if (wetLamp.w > 0.) {
+          vec3 shineDir = normalize(wetLamp.xyz - wearAt);
+          vec3 reflected = normalize(vec3(-eye.x + ripples * .021, eye.y, -eye.z));
+          float glint = smoothstep(.966, .9985, dot(shineDir, reflected));
+          float reach = 1. - smoothstep(2., 16., distance(wetLamp.xz, wearAt.xz));
+          diffuseColor.rgb += vec3(1., .56, .23) * glint * reach * wetLamp.w * .62;
+        }
       }
     `);
   };
-  return { material, horizon, elapsed };
+  return { material, horizon, elapsed, lamp };
 }
 
 export function wearPatch(kind: 'shadow' | 'water' | 'leaves' | 'building', x: number, y: number, z: number, width: number, depth: number, angle = 0) {

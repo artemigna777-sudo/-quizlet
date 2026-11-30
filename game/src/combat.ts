@@ -17,11 +17,12 @@ interface Enemy {
   scream: number; cool: number; stun: number; dying: number; dir: number; turnT: number; windup: number;
   memory: number; seenAt: Vec2; route: Vec2[]; routeT: number; moveT: number;
 }
-export interface Noise { at: Vec2; radius: number }
+export interface Noise { at: Vec2; radius: number; muffled?: boolean }
 export interface Ctx {
   player: Vec2; fwd: Vec2; running: boolean; moving: boolean; quiet: boolean; flash: boolean; night: boolean; indoors: boolean;
   elevated: boolean; dog: Vec2; boxes: readonly Box[]; nooks: readonly Vec2[]; area: Box | null; floorAt(p: Vec2): number;
   siege?: boolean; season?: boolean; noise?: Noise | null;
+  concealed?: boolean; illuminated?: boolean;
 }
 export interface Tick { damage: number; screamed: boolean; near: boolean; died: Vec2[] }
 
@@ -104,14 +105,16 @@ export class Enemies {
       e.routeT = Math.max(0, e.routeT - dt);
       e.memory = Math.max(0, e.memory - dt);
       const proximity = c.quiet ? 2.05 : 3.65;
-      const sightRange = (c.quiet ? 5.2 : 10.5) + (c.flash ? 2.4 : 0);
+      const sightRange = (c.quiet ? 5.2 : 10.5) + (c.flash ? 2.4 : 0) + (c.illuminated ? 3.4 : 0);
       const facing = (Math.sin(e.dir) * dx + Math.cos(e.dir) * dz) / d;
-      const sight = !c.elevated && d < sightRange && clearWalk(e.pos, c.player, .03, c.boxes);
+      const sight = !c.elevated && !c.concealed && d < sightRange && clearWalk(e.pos, c.player, .03, c.boxes);
       const heardSteps = c.moving && d < (c.quiet ? 2.8 : c.running ? 23 : 7);
-      const atNoise = c.noise && Math.hypot(e.pos.x - c.noise.at.x, e.pos.z - c.noise.at.z) < c.noise.radius ? c.noise.at : null;
+      const audible = c.noise ? Math.hypot(e.pos.x - c.noise.at.x, e.pos.z - c.noise.at.z) : Infinity;
+      const atNoise = c.noise && audible < c.noise.radius
+        && (!c.noise.muffled || audible < c.noise.radius * .48 || clearWalk(e.pos, c.noise.at, .02, c.boxes)) ? c.noise.at : null;
       const seen = sight && (d < proximity || facing > .44 || e.aware);
       const lit = sight && e.kind === 'screamer' && c.flash && (-dx * c.fwd.x - dz * c.fwd.z) / d > .74;
-      const found = !c.elevated && (c.siege || seen || lit || (heardSteps && (sight || c.running || d < 3.2)));
+      const found = !c.elevated && !c.concealed && (c.siege || seen || lit || (heardSteps && (sight || c.running || d < 3.2)));
       if (found || (atNoise && !c.elevated)) {
         if (!e.aware && e.kind === 'screamer') { e.scream = .60; out.screamed = true; }
         e.seenAt = { ...(found ? c.player : atNoise!) };
@@ -149,7 +152,7 @@ export class Enemies {
       }
       if (e.stun > 0 || e.scream > 0) speed = 0;
       const reach = e.kind === 'echo' ? 1.37 : 1.52;
-      const close = !c.elevated && d < reach && e.aware && clearWalk(e.pos, c.player, 0, c.boxes);
+      const close = !c.elevated && !c.concealed && d < reach && e.aware && clearWalk(e.pos, c.player, 0, c.boxes);
       if (e.windup > 0) {
         const cancel = e.stun > .32;
         e.windup = cancel ? 0 : Math.max(0, e.windup - dt);

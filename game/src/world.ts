@@ -173,6 +173,16 @@ export function buildWorld(surfaces: SurfaceMaterials): World {
   const grassMat = new THREE.MeshLambertMaterial({ map: canvasTex(32, 32, (g, w, h) => { g.fillStyle = '#56733f'; g.fillRect(0, 0, w, h); for (let i = 0; i < 160; i++) { g.fillStyle = r() < 0.5 ? '#48652f' : '#6a8a4a'; g.fillRect(Math.floor(r() * w), Math.floor(r() * h), 1, 2); } }, [10, 10]) });
   const slabMat = surfaces.create('paving', concretePaving(), { shininess: 12, specular: 0x151616 }, .054);
   const weeds = lambert({ vertexColors: true, side: THREE.DoubleSide });
+  const windClock = { value: 0 };
+  weeds.onBeforeCompile = (shader) => {
+    shader.uniforms.windClock = windClock;
+    shader.vertexShader = 'uniform float windClock; attribute float bladeFlex;\n' + shader.vertexShader.replace('#include <begin_vertex>', /* glsl */`
+      #include <begin_vertex>
+      float gust = sin(position.x * .38 + position.z * .24 + windClock * 2.1);
+      transformed.x += bladeFlex * gust * .27;
+      transformed.z += bladeFlex * gust * .16;
+    `);
+  };
   const dark = lambert({ color: 0x1c1c20 });
   const metal = lambert({ color: 0x5a5e66 });
 
@@ -476,12 +486,14 @@ export function buildWorld(surfaces: SurfaceMaterials): World {
       plantTree(-10.8, 1.38, 3.18, 1.66, crownColors[1], .63);
       plantTree(10.7, -1.64, 3.1, 1.54, crownColors[4], 1.4);
       patches.push(wearPatch('water', 2.9, .059, 3.6, 3.6, 2.7, .2));
+      patches.push(wearPatch('water', 5.8, .060, 5.72, 2.54, 1.28, -.38));
       for (const x of [-8, 8]) for (const z of [-8, 8]) patches.push(wearPatch('building', x + .22, .056, z + .24, 12.8, 12.8));
     }
     if (cx === SEASON_BLOCKS[1].x && cz === SEASON_BLOCKS[1].z) {
       patches.push(wearPatch('shadow', cx - 4, .06, -3.89, 4.45, 12.7));
       patches.push(wearPatch('water', cx + .16, .061, -6.09, 3.8, 3.5, .28));
       patches.push(wearPatch('water', cx - 2.7, .061, 3.25, 5.4, 2.7, 1.05));
+      patches.push(wearPatch('water', cx - 5.18, .061, 9.02, 3.2, 1.75, .52));
     }
     patches.push(wearPatch('water', cx + (bx % 3 - 1) * 7, .038, cz + 14.9, 4.1, 1.75, .09));
     if ((bx + bz) % 2 === 0) patches.push(wearPatch('water', cx - 14.71, .037, cz + (bz % 3 - 1) * 8, 4.8, 1.55, Math.PI / 2));
@@ -690,6 +702,7 @@ export function buildWorld(surfaces: SurfaceMaterials): World {
   setTime(0);
 
   const update = (t: number, cam: THREE.Vector3, streetVisible: boolean) => {
+    windClock.value = t;
     wet.elapsed.value = t;
     const drawDistance = fog.far + 26;
     for (const b of blocks) {
@@ -713,6 +726,9 @@ export function buildWorld(surfaces: SurfaceMaterials): World {
       if (on) lit.push({ l, d: (l.lx - cam.x) ** 2 + (l.lz - cam.z) ** 2 });
     }
     lit.sort((a, b) => a.d - b.d);
+    const reflection = lit[0];
+    wet.lamp.value.set(reflection?.l.lx ?? 0, 4.45, reflection?.l.lz ?? 0,
+      reflection ? 1 - THREE.MathUtils.smoothstep(reflection.d, 25 ** 2, 38 ** 2) : 0);
     pool.forEach((p, i) => {
       const it = lit[i];
       p.visible = night && (!economy || i === 0);

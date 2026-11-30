@@ -41,6 +41,10 @@ html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:syste
 #bDrink{right:calc(env(safe-area-inset-right) + 86px);top:calc(env(safe-area-inset-top) + 64px)}
 #bBino{right:calc(env(safe-area-inset-right) + 240px);bottom:calc(env(safe-area-inset-bottom) + 18px)}
 #bBino[aria-pressed="true"]{background:#334d42;border-color:#a1c9a3}
+#bThrow{right:calc(env(safe-area-inset-right) + 193px);bottom:calc(env(safe-area-inset-bottom) + 96px);width:74px;height:51px;border-radius:14px;font:700 12px system-ui;background:#282821df}
+#bThrow[hidden],#bagBottle[hidden],#coverMask[hidden]{display:none}
+#coverMask{position:fixed;inset:0;pointer-events:none;background:linear-gradient(180deg,#050807ef 9%,#0a110cf5 19%,#02050370 31%,#02050300 41%,#02050300 58%,#0205037f 73%,#070b09ed 87%);box-shadow:inset 13vw 0 9vw #0a0d0bba,inset -13vw 0 9vw #0a0d0bba}
+.hiding #bLight,.hiding #bHand,.hiding #bSwap,.hiding #bBino,.hiding #bFire,.hiding #bQuiet{visibility:hidden}
 #bAct{right:calc(env(safe-area-inset-right) + 104px);bottom:calc(env(safe-area-inset-bottom) + 96px);background:#ff7a2e;color:#111;font-family:Russo,sans-serif;font-size:14px;width:80px;height:80px;display:none}
 #bMap{left:calc(env(safe-area-inset-left) + 18px);top:calc(env(safe-area-inset-top) + 74px);font-size:25px}
 #bQuiet{left:calc(env(safe-area-inset-left) + 80px);top:calc(env(safe-area-inset-top) + 79px);width:49px;height:49px;font:700 12px system-ui}
@@ -134,7 +138,7 @@ html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:syste
 <div id="flash"></div>
 <div id="hud">
   <div><div id="mem">ВОСПОМИНАНИЯ <b id="memN">0</b>/<span id="memAll">7</span><div id="hold" style="display:none">В РУКАХ: <b id="holdName"></b></div></div>
-    <div id="bag"><span id="clock"></span><span class="pc">1 🥫 <b id="nFood">0</b></span><span class="pc">2 💧 <b id="nWater">0</b></span><span>🔩 <b id="nParts">0</b></span><span id="weapon"></span></div></div>
+    <div id="bag"><span id="clock"></span><span class="pc">1 🥫 <b id="nFood">0</b></span><span class="pc">2 💧 <b id="nWater">0</b></span><span>🔩 <b id="nParts">0</b></span><span id="bagBottle" class="pc" hidden>G 🍾 <b id="nBottle">0</b></span><span id="weapon"></span></div></div>
   <div id="right"><div id="needs"><span>🍞</span><i><b id="barFood"></b></i><span>💧</span><i><b id="barWater" class="w"></b></i></div>
     <div id="effort" role="meter" aria-label="Выносливость" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100"><span>СИЛЫ</span><i><b id="barEffort"></b></i></div>
     <div id="erase"><span>СТИРАНИЕ</span><i><b id="eraseBar"></b></i></div></div>
@@ -142,6 +146,7 @@ html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:syste
 <svg id="binoMask" viewBox="0 0 200 100" preserveAspectRatio="xMidYMid slice" aria-hidden="true" hidden>
   <path fill="#050709" fill-rule="evenodd" d="M-500-500H700V600H-500Z M100 18.775A40 40 0 1 0 100 81.225A40 40 0 1 0 100 18.775Z"/>
 </svg>
+<div id="coverMask" aria-hidden="true" hidden></div>
 <div id="hit"></div>
 <div id="goal"></div>
 <div id="toast"></div>
@@ -155,6 +160,7 @@ html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:syste
 <button class="btn" id="bDrink" aria-label="Попить">💧<sub id="bDrinkN">0</sub></button>
 <button class="btn" id="bBino" aria-label="Бинокль" aria-pressed="false">🔭</button>
 <button class="btn" id="bAct">ВЗЯТЬ</button>
+<button class="btn" id="bThrow" aria-label="Бросить бутылку" hidden>БРОСИТЬ <sub id="bThrowN">0</sub></button>
 <button class="btn" id="bMap" aria-label="Открыть блокнот">📓</button>
 <button class="btn" id="bQuiet" aria-label="Присесть" aria-pressed="false">ТИХО</button>
 <div id="cine"><i></i><i></i><h2 id="cineTitle"></h2><p id="cineSub"></p><button id="skip">Пропустить ›</button></div>

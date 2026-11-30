@@ -193,7 +193,12 @@ export class Sound {
   }
   swing() { this.tone(300, 120, 0.16, 0.12, 'triangle'); }
   shot() { this.tone(180, 40, 0.12, 0.5, 'square', this.master); this.tone(1200, 200, 0.05, 0.2, 'sawtooth', this.master); }
-  glass() { for (const f of [2370, 3260, 4310]) this.tone(f, f * 0.58, 0.19, 0.045, 'triangle', this.master); }
+  glass(volume = 1) { for (const f of [2370, 3260, 4310]) this.tone(f, f * 0.58, 0.19, 0.045 * volume, 'triangle', this.master); }
+  mechanism(quiet: boolean) {
+    const volume = quiet ? .09 : .18;
+    this.tone(187, 82, .16, volume, 'triangle', this.master);
+    this.tone(670, 190, .14, volume * .42, 'sawtooth', this.master, .047);
+  }
   dry() { this.tone(900, 700, 0.03, 0.1, 'square'); }
   thud() { this.tone(140, 50, 0.14, 0.4, 'square'); }
   pain() { this.tone(110, 60, 0.3, 0.35, 'sawtooth', this.master); }

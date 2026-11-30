@@ -4,7 +4,7 @@ import { rng } from './logic';
 /** Сорняки вдоль бордюров собираются в одну сетку на квартал. */
 export function groundCover(cx: number, cz: number, inner: number, yard: boolean, paved: boolean) {
   const random = rng(7331 + (cx + 256) * 17 + (cz + 256) * 89);
-  const positions: number[] = [], colors: number[] = [];
+  const positions: number[] = [], colors: number[] = [], flex: number[] = [];
   const base = new THREE.Color(0x434832), dry = new THREE.Color(0xa39c65), green = new THREE.Color(0x78874f);
   const patch = (x: number, z: number, spread: number, density: number, height: number) => {
     for (let i = 0; i < density; i++) {
@@ -19,6 +19,7 @@ export function groundCover(cx: number, cz: number, inner: number, yard: boolean
       const d = [px + bx * .48 + vx * .55, bottom + length * .63, pz + bz * .48 + vz * .55];
       const tip = [px + bx, bottom + length, pz + bz];
       positions.push(...a, ...b, ...c, ...c, ...b, ...d, ...c, ...d, ...tip);
+      flex.push(0, 0, length * .44, length * .44, 0, length * .44, length * .44, length * .44, length);
       const leaf = random() < .4 ? dry : green;
       const middle = base.clone().lerp(leaf, .61 + random() * .26);
       for (const col of [base, base, middle, middle, base, middle, middle, middle, leaf]) colors.push(col.r, col.g, col.b);
@@ -37,6 +38,7 @@ export function groundCover(cx: number, cz: number, inner: number, yard: boolean
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geometry.setAttribute('bladeFlex', new THREE.Float32BufferAttribute(flex, 1));
   geometry.computeVertexNormals();
   return geometry;
 }

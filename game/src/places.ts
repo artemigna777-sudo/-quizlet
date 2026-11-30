@@ -41,11 +41,20 @@ export async function buildPlaces(scene: THREE.Scene, boxes: Box[], lootSites: r
 
   // ───────── Магазин ─────────
   const X0 = SHOP.x - 11, X1 = SHOP.x + 3, Z0 = -6, Z1 = 6, H = 3.4, F = 0.05;
+  const serviceAt = { x: X1 - .12, z: .87 };
+  const serviceHalf = .64;
+  const serviceBox = { minX: X1 - .25, maxX: X1, minZ: serviceAt.z - serviceHalf, maxZ: serviceAt.z + serviceHalf, maxY: 2.13 };
+  let serviceOpen = false;
+  boxes.push(serviceBox);
   const bulletBoxes: Box[] = [];
   const openings = [-3.5, 0, 3.5].map((z) => {
     const half = z === 0 ? .98 : 1.68;
     return new THREE.Box3(new THREE.Vector3(X0 - .12, -.06, z - half), new THREE.Vector3(X0 + .34, 2.31, z + half));
   });
+  const serviceOpening = new THREE.Box3(
+    new THREE.Vector3(X1 - .35, 0, serviceAt.z - .81),
+    new THREE.Vector3(X1 + .22, 2.28, serviceAt.z + .81),
+  );
   const wallMat = lambert({ map: canvasTex(96, 96, (g) => {
     g.fillStyle = '#dfd8c3'; g.fillRect(0, 0, 96, 96);
     g.fillStyle = '#719584'; g.fillRect(0, 54, 96, 42);
@@ -66,7 +75,10 @@ export async function buildPlaces(scene: THREE.Scene, boxes: Box[], lootSites: r
     if (collide) boxes.push({ minX: x0, maxX: x1, minZ: z0, maxZ: z1, minY: y0, maxY: y1 });
     else bulletBoxes.push({ minX: x0, maxX: x1, minZ: z0, maxZ: z1, minY: y0, maxY: y1 });
   };
-  wall(X0, Z0, X1, Z0 + 0.25); wall(X0, Z1 - 0.25, X1, Z1); wall(X1 - 0.25, Z0, X1, Z1);
+  wall(X0, Z0, X1, Z0 + 0.25); wall(X0, Z1 - 0.25, X1, Z1);
+  wall(X1 - .25, Z0, X1, serviceBox.minZ);
+  wall(X1 - .25, serviceBox.maxZ, X1, Z1);
+  wall(X1 - .25, serviceBox.minZ, X1, serviceBox.maxZ, 2.13, H, false);
   for (const [a, b] of [[-6, -5], [-2, -0.8], [0.8, 2], [5, 6]]) wall(X0, a, X0 + 0.25, b);
   wall(X0, -0.8, X0 + 0.25, 0.8, 2.2, H, false);
   for (const z of [-3.5, 3.5]) {
@@ -200,9 +212,20 @@ export async function buildPlaces(scene: THREE.Scene, boxes: Box[], lootSites: r
   return {
     spots, bulletBoxes,
     inside: (p: Vec2) => p.x > X0 && p.x < X1 && p.z > Z0 && p.z < Z1,
+    serviceDoor: {
+      at: serviceAt, box: serviceBox,
+      setOpen(open: boolean) {
+        if (serviceOpen === open) return;
+        serviceOpen = open;
+        if (open) {
+          const index = boxes.indexOf(serviceBox);
+          if (index >= 0) boxes.splice(index, 1);
+        } else boxes.push(serviceBox);
+      },
+    },
     seesStreet(camera: THREE.Vector3, view: THREE.Frustum) {
       if (camera.x < X0 + .36 || camera.x > X1 - .34 || camera.z < Z0 + .34 || camera.z > Z1 - .34 || camera.y < F || camera.y > H - .12) return true;
-      return openings.some((opening) => view.intersectsBox(opening));
+      return (serviceOpen && view.intersectsBox(serviceOpening)) || openings.some((opening) => view.intersectsBox(opening));
     },
     drop(id: string, kind: LootKind, at: Vec2, floor = 0): Spot {
       const base = Math.max(.055, floor + .006);
