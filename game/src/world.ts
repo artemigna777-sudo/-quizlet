@@ -36,9 +36,10 @@ export interface World {
   setBounds(on: boolean): void;
   /** Тени от солнца и луны (режим «высокое качество»). */
   setShadows(on: boolean): void;
+  refreshSunShadow(): void;
   setBudget(on: boolean): void;
   contactShadow(width: number, depth: number): THREE.Mesh;
-  update(t: number, cam: THREE.Vector3): void;
+  update(t: number, cam: THREE.Vector3, streetVisible: boolean): void;
 }
 /** Кварталы, которые строят другие модули: двор и магазин. */
 export const YARD = { x: 0, z: 0 };
@@ -62,6 +63,7 @@ export function buildWorld(surfaces: SurfaceMaterials): World {
   const hemi = new THREE.HemisphereLight(0x5a6488, 0x141218, 0.6);
   const sun = new THREE.DirectionalLight(0x8090c0, 0.4);
   scene.add(hemi, sun, sun.target);
+  sun.shadow.autoUpdate = false;
   sun.shadow.mapSize.set(1024, 1024);
   const sc = sun.shadow.camera;
   sc.left = -34; sc.right = 34; sc.top = 34; sc.bottom = -34; sc.near = 1; sc.far = 140;
@@ -687,12 +689,12 @@ export function buildWorld(surfaces: SurfaceMaterials): World {
   };
   setTime(0);
 
-  const update = (t: number, cam: THREE.Vector3) => {
+  const update = (t: number, cam: THREE.Vector3, streetVisible: boolean) => {
     wet.elapsed.value = t;
     const drawDistance = fog.far + 26;
     for (const b of blocks) {
       const distance = (b.x - cam.x) ** 2 + (b.z - cam.z) ** 2;
-      b.group.visible = distance < drawDistance ** 2;
+      b.group.visible = streetVisible && distance < drawDistance ** 2;
       b.cover.visible = distance < (economy ? 34 : 55) ** 2;
       const [near, far] = b.crowns;
       if (near && far && b.group.visible) {
@@ -741,7 +743,12 @@ export function buildWorld(surfaces: SurfaceMaterials): World {
     fenceTex.offset.set(Math.floor(t * 12) * 0.21, Math.floor(t * 12) * 0.17);
   };
 
-  return { scene, boxes, facades, footprints: houses.map(({ box }) => box), lamps, half, lootSites, nooks, lightWindow, setTime, setBounds, setBudget, contactShadow, setShadows: (on) => { sun.castShadow = on; }, update };
+  return {
+    scene, boxes, facades, footprints: houses.map(({ box }) => box), lamps, half, lootSites, nooks,
+    lightWindow, setTime, setBounds, setBudget, contactShadow, update,
+    setShadows: (on) => { sun.castShadow = on; },
+    refreshSunShadow: () => { sun.shadow.needsUpdate = true; },
+  };
 }
 
 function facadeShell(w: number, h: number, d: number, materials: THREE.Material[]) {

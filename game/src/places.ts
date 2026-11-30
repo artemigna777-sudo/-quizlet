@@ -1,5 +1,6 @@
 /** Места за пределами двора: магазин «Продукты», в который можно зайти, пост милиции и ящики с припасами на улицах. */
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Ballistics } from './ballistics';
 import type { Vec2 } from './config';
 import { canvasTex, freezeTransforms, lambert } from './gfx';
@@ -7,11 +8,12 @@ import type { Spot } from './homes';
 import { rng, type Box } from './logic';
 import { LOOT_NAME, lootMesh, type LootKind } from './loot';
 import { loadModel, restOn, shelfSurfaces } from './models';
+import { roomFloor } from './room-light';
 import { SHOP } from './world';
 
 export const POST: Vec2 = { x: -57.5, z: -57.5 };
 
-export async function buildPlaces(scene: THREE.Scene, boxes: Box[], lootSites: readonly Vec2[], ballistics: Ballistics): Promise<{ spots: Spot[]; bulletBoxes: Box[]; inside(p: Vec2): boolean; drop(id: string, kind: LootKind, at: Vec2, floor?: number): Spot }> {
+export async function buildPlaces(scene: THREE.Scene, boxes: Box[], lootSites: readonly Vec2[], ballistics: Ballistics) {
   const [shelf, table, crate, barrel, cash, rack, wet] = await Promise.all(['Shelf_01', 'painted_wooden_table', 'wooden_crate_02', 'barrel_03', 'CashRegister_01', 'steel_frame_shelves_01', 'WetFloorSign_01'].map(loadModel));
   const r = rng(555);
   const spots: Spot[] = [];
@@ -40,11 +42,27 @@ export async function buildPlaces(scene: THREE.Scene, boxes: Box[], lootSites: r
   // ───────── Магазин ─────────
   const X0 = SHOP.x - 11, X1 = SHOP.x + 3, Z0 = -6, Z1 = 6, H = 3.4, F = 0.05;
   const bulletBoxes: Box[] = [];
-  const wallMat = lambert({ map: canvasTex(32, 32, (g) => { g.fillStyle = '#e4dcc4'; g.fillRect(0, 0, 32, 32); g.fillStyle = '#7fa890'; g.fillRect(0, 18, 32, 14); g.fillStyle = 'rgba(0,0,0,.2)'; g.fillRect(0, 17, 32, 1); }, [6, 1]) });
+  const openings = [-3.5, 0, 3.5].map((z) => {
+    const half = z === 0 ? .98 : 1.68;
+    return new THREE.Box3(new THREE.Vector3(X0 - .12, -.06, z - half), new THREE.Vector3(X0 + .34, 2.31, z + half));
+  });
+  const wallMat = lambert({ map: canvasTex(96, 96, (g) => {
+    g.fillStyle = '#dfd8c3'; g.fillRect(0, 0, 96, 96);
+    g.fillStyle = '#719584'; g.fillRect(0, 54, 96, 42);
+    g.fillStyle = '#454b3f'; g.fillRect(0, 52, 96, 2);
+    const grime = g.createLinearGradient(0, 67, 0, 96);
+    grime.addColorStop(0, '#19221900'); grime.addColorStop(1, '#19221961');
+    g.fillStyle = grime; g.fillRect(0, 67, 96, 29);
+    const grain = rng(307);
+    for (let i = 0; i < 470; i++) {
+      g.fillStyle = grain() > .5 ? '#34352625' : '#d9d7bb55';
+      g.fillRect(grain() * 96, grain() * 96, 1 + grain() * 3, 1 + grain() * 2);
+    }
+  }, [6, 1]) });
+  const wallParts: THREE.BufferGeometry[] = [];
   const wall = (x0: number, z0: number, x1: number, z1: number, y0 = 0, y1 = H, collide = true) => {
-    const m = new THREE.Mesh(new THREE.BoxGeometry(x1 - x0, y1 - y0, z1 - z0), wallMat);
-    m.position.set((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
-    scene.add(m);
+    wallParts.push(new THREE.BoxGeometry(x1 - x0, y1 - y0, z1 - z0)
+      .translate((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2));
     if (collide) boxes.push({ minX: x0, maxX: x1, minZ: z0, maxZ: z1, minY: y0, maxY: y1 });
     else bulletBoxes.push({ minX: x0, maxX: x1, minZ: z0, maxZ: z1, minY: y0, maxY: y1 });
   };
@@ -55,7 +73,33 @@ export async function buildPlaces(scene: THREE.Scene, boxes: Box[], lootSites: r
     wall(X0, z - 1.5, X0 + 0.25, z + 1.5, 0, 0.8);
     wall(X0, z - 1.5, X0 + 0.25, z + 1.5, 2.2, H, false);
   }
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(X1 - X0, Z1 - Z0), new THREE.MeshLambertMaterial({ map: canvasTex(16, 16, (g) => { g.fillStyle = '#c8c0a8'; g.fillRect(0, 0, 16, 16); g.fillStyle = '#8a8474'; g.fillRect(0, 0, 8, 8); g.fillRect(8, 8, 8, 8); }, [10, 9]) }));
+  const shopWalls = new THREE.Mesh(mergeGeometries(wallParts), wallMat);
+  shopWalls.castShadow = true;
+  scene.add(shopWalls);
+  freezeTransforms(shopWalls);
+  wallParts.forEach((geometry) => geometry.dispose());
+  const tiles = canvasTex(128, 128, (g) => {
+    g.fillStyle = '#66645a'; g.fillRect(0, 0, 128, 128);
+    for (let x = 0; x < 2; x++) for (let y = 0; y < 2; y++) {
+      const glaze = g.createLinearGradient(x * 64, y * 64, x * 64 + 62, y * 64 + 62);
+      const light = x === y;
+      glaze.addColorStop(0, light ? '#bcb09a' : '#77807b');
+      glaze.addColorStop(1, light ? '#9b907c' : '#626c66');
+      g.fillStyle = glaze; g.fillRect(x * 64 + 1.5, y * 64 + 1.5, 61, 61);
+    }
+    const grain = rng(309);
+    for (let i = 0; i < 630; i++) {
+      g.fillStyle = grain() > .5 ? '#32302b38' : '#bcb7a92b';
+      g.fillRect(grain() * 128, grain() * 128, 1 + grain() * 3, 1);
+    }
+  }, [10, 9]);
+  const floor = new THREE.Mesh(roomFloor(X1 - X0, Z1 - Z0, [
+    { minX: -5.4, maxX: -4.2, minZ: 2.2, maxZ: 4.6 },
+    { minX: -1.54, maxX: 2.73, minZ: -.36, maxZ: .36 },
+  ], [
+    { x: -5.43, z: -3.5, width: 2.13, depth: 1.71, tint: [.08, .14, .24] },
+    { x: -5.43, z: 3.5, width: 2.13, depth: 1.71, tint: [.08, .14, .24] },
+  ]), lambert({ map: tiles, vertexColors: true }));
   floor.rotation.x = -Math.PI / 2; floor.position.set((X0 + X1) / 2, F + 0.02, 0);
   const ceil = new THREE.Mesh(new THREE.BoxGeometry(X1 - X0 + 0.6, 0.3, Z1 - Z0 + 0.6), lambert({ color: 0x55565c }));
   ceil.position.set((X0 + X1) / 2, H + 0.15, 0);
@@ -155,8 +199,12 @@ export async function buildPlaces(scene: THREE.Scene, boxes: Box[], lootSites: r
 
   return {
     spots, bulletBoxes,
-    inside: (p) => p.x > X0 && p.x < X1 && p.z > Z0 && p.z < Z1,
-    drop(id, kind, at, floor = 0) {
+    inside: (p: Vec2) => p.x > X0 && p.x < X1 && p.z > Z0 && p.z < Z1,
+    seesStreet(camera: THREE.Vector3, view: THREE.Frustum) {
+      if (camera.x < X0 + .36 || camera.x > X1 - .34 || camera.z < Z0 + .34 || camera.z > Z1 - .34 || camera.y < F || camera.y > H - .12) return true;
+      return openings.some((opening) => view.intersectsBox(opening));
+    },
+    drop(id: string, kind: LootKind, at: Vec2, floor = 0): Spot {
       const base = Math.max(.055, floor + .006);
       const mesh = lootModel(kind, at.x, base, at.z);
       const marker = new THREE.Mesh(markerGeo, markerMat);

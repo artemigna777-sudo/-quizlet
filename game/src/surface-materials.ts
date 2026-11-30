@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { filterSurface } from './gfx';
 
-const tiles = ['asphalt', 'masonry', 'paving', 'wood'] as const;
+const tiles = ['asphalt', 'masonry', 'paving', 'wood', 'plaster'] as const;
 type Tile = typeof tiles[number];
 
 /** Цветные карты общие для профилей. Рельеф подключается к освещению на высоком. */
@@ -25,17 +25,21 @@ export class SurfaceMaterials {
 
   create(tile: Tile, fallback: THREE.Texture, parameters: THREE.MeshPhongMaterialParameters, bumpScale: number) {
     const image = this.images.get(tile);
-    const color = parameters.color ?? 0xffffff;
-    if (!image) return new THREE.MeshLambertMaterial({ map: fallback, color });
+    const { color = 0xffffff, vertexColors = false } = parameters;
+    if (!image) return new THREE.MeshLambertMaterial({ map: fallback, color, vertexColors });
     const map = filterSurface(image.clone());
     map.wrapS = map.wrapT = THREE.RepeatWrapping;
     map.repeat.copy(fallback.repeat);
+    if (tile === 'plaster') {
+      map.minFilter = THREE.LinearMipmapLinearFilter;
+      map.anisotropy = 2;
+    }
     map.colorSpace = THREE.SRGBColorSpace;
     map.needsUpdate = true;
     const relief = map.clone();
     relief.colorSpace = THREE.NoColorSpace;
     relief.needsUpdate = true;
-    const base = new THREE.MeshLambertMaterial({ map, color });
+    const base = new THREE.MeshLambertMaterial({ map, color, vertexColors });
     const detailed = new THREE.MeshPhongMaterial({ ...parameters, map, bumpMap: relief, bumpScale });
     const profile = { base, detailed };
     this.profiles.set(base, profile);

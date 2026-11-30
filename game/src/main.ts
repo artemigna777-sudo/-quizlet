@@ -1036,7 +1036,9 @@ async function boot() {
   };
   let t = 0;
   let nextFrameAt = 0;
-  let nextShadowAt = 0;
+  let nextSunShadowAt = 0;
+  let nextFlashShadowAt = 0;
+  let hadFlash = false;
   let wasPortrait = false;
   const frame = (now: number) => {
     requestAnimationFrame(frame);
@@ -1333,11 +1335,12 @@ async function boot() {
       camera.updateWorldMatrix(true, false);
       viewCone.setFromProjectionMatrix(viewMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     }
-    world.update(t, cameraPosition);
+    const streetVisible = high || places.seesStreet(cameraPosition, viewCone);
+    world.update(t, cameraPosition, streetVisible);
     updateProps(cameraPosition, !high);
-    seasonWorld.update(cameraPosition, high);
-    homes.update(t, cameraPosition, high);
-    apartments.update(t, cameraPosition, high);
+    seasonWorld.update(cameraPosition, high, streetVisible);
+    homes.update(t, cameraPosition, high ? null : viewCone, streetVisible);
+    apartments.update(t, cameraPosition, high, streetVisible);
     ballistics.update(dt);
     murka.visible = revealed(st, 'zoya');
     if (murka.visible) {
@@ -1352,14 +1355,28 @@ async function boot() {
     zoyaShadow.visible = zoya.root.visible && cameraPosition.distanceToSquared(zp) < 22 * 22;
     zoyaShadow.position.set(zp.x, groundShade(zp.x, zp.z, zp.y), zp.z);
     arms.show(!cine.active && (mode === 'play' || mode === 'peek') && !player.readingPalm);
-    player.showFlash(!cine.active);
+    const flashVisible = player.showFlash(!cine.active);
     if (drawActor(zoya)) zoya.update(dt);
     if (shooter.mesh.visible && drawActor(shooterBody, shooter.mesh.position)) shooterBody.update(dt);
     for (const enemy of enemies.list) drawActor(enemy.actor);
-    if (high && (drawOnce || now >= nextShadowAt)) {
-      renderer.shadowMap.needsUpdate = true;
-      nextShadowAt = now + (input.touch ? 100 : 64);
+    if (high) {
+      const refreshBoth = drawOnce || !input.touch;
+      const sunDue = drawOnce || now >= nextSunShadowAt;
+      const flashDue = flashVisible && (drawOnce || !hadFlash || now >= nextFlashShadowAt);
+      // На телефоне разносим две карты теней по соседним кадрам.
+      const sunFirst = sunDue && (!flashDue || (hadFlash && nextSunShadowAt <= nextFlashShadowAt));
+      if (sunDue && (refreshBoth || sunFirst)) {
+        world.refreshSunShadow();
+        renderer.shadowMap.needsUpdate = true;
+        nextSunShadowAt = now + (input.touch ? 100 : 64);
+      }
+      if (flashDue && (refreshBoth || !sunFirst)) {
+        player.refreshFlashShadow();
+        renderer.shadowMap.needsUpdate = true;
+        nextFlashShadowAt = now + (input.touch ? (drawOnce ? 50 : 100) : 64);
+      }
     }
+    hadFlash = flashVisible;
     finish.render(world.scene, camera);
     drawOnce = false;
   };

@@ -425,9 +425,9 @@ export async function buildApartments(scene: THREE.Scene, worldBoxes: Box[], bal
   return {
     spots, bulletBoxes, inside, onStairs, setProgress, traverse,
     target(step: number) { return spots.find((s) => s.id === house12Target(step)); },
-    update(t: number, cam: THREE.Vector3, high: boolean) {
+    update(t: number, cam: THREE.Vector3, high: boolean, streetVisible: boolean) {
       const distance = Math.hypot(cam.x - APARTMENTS.x, cam.z - APARTMENTS.z);
-      root.visible = distance < (high ? 127 : 84);
+      root.visible = streetVisible && distance < (high ? 127 : 84);
       if (gate.visible && distance < 24) interference.offset.y = (Math.floor(t * 12) * 0.13) % 1;
       if (high) backLamp.visible = distance < (backLamp.visible ? 26 : 20);
       else backLamp.visible = distance < (backLamp.visible ? 15 : 10) && cam.y >= 6.20;

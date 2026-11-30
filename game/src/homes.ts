@@ -6,11 +6,12 @@ import * as THREE from 'three';
 import type { Ballistics } from './ballistics';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Vec2 } from './config';
-import { canvasTex, lambert } from './gfx';
-import type { Box } from './logic';
+import { canvasTex, freezeTransforms, lambert } from './gfx';
+import { rng, type Box } from './logic';
 import { LOOT_NAME, lootMesh, type LootKind } from './loot';
 import { loadModel, restOn, shelfSurfaces, supportAt, type Proto } from './models';
 import { photoCanvas } from './photos';
+import { roomFloor } from './room-light';
 import { HOMES, ITEMS, type HomeId, type Room } from './story';
 import type { SurfaceMaterials } from './surface-materials';
 import { paintedBlocks, plankFloor } from './surfaces';
@@ -28,7 +29,7 @@ export interface Homes {
   hideItem(id: string): void;
   /** В каком доме стоит точка (null — на улице). */
   inside(p: Vec2): HomeId | null;
-  update(t: number, camera: THREE.Vector3, high: boolean): void;
+  update(t: number, camera: THREE.Vector3, view: THREE.Frustum | null, streetVisible: boolean): void;
 }
 
 const FLOOR = 0.05;
@@ -56,15 +57,39 @@ export async function buildHomes(scene: THREE.Scene, boxes: Box[], ballistics: B
 
   // ───────── Материалы ─────────
   const noise = (g: CanvasRenderingContext2D, w: number, h: number, n: number, a: number) => { for (let i = 0; i < n; i++) { g.fillStyle = `rgba(0,0,0,${Math.random() * a})`; g.fillRect(Math.random() * w, Math.random() * h, 2, 2); } };
-  const paperMat = (base: string) => lambert({ map: canvasTex(32, 32, (g, w, h) => {
-    g.fillStyle = base; g.fillRect(0, 0, w, h);
-    g.fillStyle = 'rgba(255,255,255,.07)';
-    for (let x = 0; x < w; x += 8) g.fillRect(x, 0, 3, h);
-    g.fillStyle = 'rgba(0,0,0,.35)'; g.fillRect(0, h - 4, w, 4);
-    noise(g, w, h, 60, 0.18);
-  }, [5, 1]) });
+  const paperMat = (base: string, pattern: number) => {
+    const map = canvasTex(128, 256, (g, w, h) => {
+      const age = g.createLinearGradient(0, 0, 0, h);
+      age.addColorStop(0, '#27252134');
+      age.addColorStop(.22, '#f2e7bd18');
+      age.addColorStop(.64, '#83735100');
+      age.addColorStop(1, '#363f3180');
+      g.fillStyle = base; g.fillRect(0, 0, w, h);
+      g.fillStyle = age; g.fillRect(0, 0, w, h);
+      const ink = rng(114 + pattern);
+      for (let x = 0; x < w; x += 32) {
+        g.fillStyle = '#252a231a'; g.fillRect(x + 1, 0, 1.5, h);
+        g.fillStyle = '#f0ead320'; g.fillRect(x + 3, 0, 1.5, h);
+        for (let y = 15 + (x % 64) / 2; y < h; y += 31) {
+          const r = 1.5 + pattern * .63;
+          g.fillStyle = '#e3dcc849';
+          g.beginPath(); g.ellipse(x + 17, y, r, 3.1, .65, 0, Math.PI * 2); g.fill();
+          g.fillStyle = '#414c3e40';
+          g.beginPath(); g.ellipse(x + 14, y + 4, r, 2.8, -.65, 0, Math.PI * 2); g.fill();
+        }
+      }
+      for (let i = 0; i < 590; i++) {
+        g.fillStyle = i % 3 ? '#49493420' : '#ece0bd26';
+        g.fillRect(ink() * w, ink() * h, 1 + ink() * 2.2, 1 + ink() * 1.6);
+      }
+      g.fillStyle = '#363e32'; g.fillRect(0, h - 10, w, 10);
+      g.fillStyle = '#797c61'; g.fillRect(0, h - 10, w, 2);
+    }, [5, 1]);
+    map.minFilter = THREE.LinearMipmapLinearFilter;
+    return lambert({ map });
+  };
   const outTex = paintedBlocks();
-  const floorMat = surfaces.create('wood', plankFloor(), { shininess: 18, specular: 0x211915 }, .035);
+  const floorMat = surfaces.create('wood', plankFloor(), { shininess: 18, specular: 0x211915, vertexColors: true }, .035);
   const ceilMat = lambert({ color: 0x2a2a2e });
   const roofMat = lambert({ color: 0x6a3a30 });
   const plinthMat = lambert({ color: 0x77736c }), trimMat = lambert({ color: 0xece6d8 }), railMat = lambert({ color: 0x3a3e46 });
@@ -125,41 +150,54 @@ export async function buildHomes(scene: THREE.Scene, boxes: Box[], ballistics: B
   const doors = new Map<HomeId, Vec2>();
   const gates = new Map<HomeId, { mesh: THREE.Mesh; box: Box; B: THREE.Group; lamp: THREE.PointLight; saved: Map<THREE.Mesh, THREE.Material | THREE.Material[]> }>();
   const itemMeshes = new Map<string, THREE.Object3D>();
-  const interiors: { site: Vec2; rooms: THREE.Group[] }[] = [];
+  const interiors: { site: typeof SITE[HomeId]; root: THREE.Group; front: THREE.Box3; passage: THREE.Box3; first: THREE.Group; second: THREE.Group; windows: THREE.Group[] }[] = [];
 
   for (const def of HOMES) {
     const site = SITE[def.id];
     const s = site.s;
     const g = new THREE.Group();
+    g.name = `Дом ${def.num}`;
     g.position.set(site.x, 0, site.z);
     g.rotation.y = s > 0 ? 0 : Math.PI;
     scene.add(g);
     const A = new THREE.Group(), B = new THREE.Group();
-    g.add(A, B);
-    interiors.push({ site, rooms: [A, B] });
+    A.name = 'Передняя комната'; B.name = 'Дальняя комната';
+    const windows = Array.from({ length: 4 }, () => new THREE.Group());
+    g.add(A, B, ...windows);
     const W = (x: number, z: number): Vec2 => ({ x: site.x + s * x, z: site.z + s * z });
+    const opening = (x0: number, z0: number, x1: number, z1: number) => {
+      const a = W(x0, z0), b = W(x1, z1);
+      return new THREE.Box3(
+        new THREE.Vector3(Math.min(a.x, b.x), -.06, Math.min(a.z, b.z)),
+        new THREE.Vector3(Math.max(a.x, b.x), 2.27, Math.max(a.z, b.z)),
+      );
+    };
+    interiors.push({ site, root: g, first: A, second: B, windows, front: opening(-.77, 4.57, .77, 5.15), passage: opening(1.33, -.76, 2.87, -.23) });
     const solid = (x0: number, z0: number, x1: number, z1: number): Box => {
       const a = W(x0, z0), b = W(x1, z1);
       const box = { minX: Math.min(a.x, b.x), maxX: Math.max(a.x, b.x), minZ: Math.min(a.z, b.z), maxZ: Math.max(a.z, b.z) };
       boxes.push(box);
       return box;
     };
-    const inMat = paperMat(site.wall);
-    const outMat = surfaces.create('masonry', outTex, { color: site.out, specular: 0x111616, shininess: 8 }, .045);
+    const inMat = paperMat(site.wall, def.num);
+    const outMat = surfaces.create('plaster', outTex, { color: site.out, specular: 0x111616, shininess: 8 }, .037);
     const hh = hhFor(def.num);
+    const wallParts = new Map<THREE.Material, THREE.BufferGeometry[]>([[outMat, []], [inMat, []]]);
     /** Стена: inside — номер грани коробки, которая смотрит в комнату (0 +x, 1 −x, 4 +z, 5 −z), −1 — перегородка. */
     const wall = (x0: number, z0: number, x1: number, z1: number, inside: number, y0 = 0, y1 = H, collide = true) => {
       const geo = new THREE.BoxGeometry(x1 - x0, y1 - y0, z1 - z0);
-      if (inside >= 0) {
-        const faces = Array.from(geo.index!.array), start = inside * 6;
-        geo.setIndex([...faces.slice(0, start), ...faces.slice(start + 6), ...faces.slice(start, start + 6)]);
+      geo.translate((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
+      const faces = Array.from(geo.index!.array);
+      if (inside < 0) wallParts.get(inMat)!.push(geo.toNonIndexed());
+      else for (const [mat, index] of [
+        [inMat, faces.slice(inside * 6, inside * 6 + 6)],
+        [outMat, faces.filter((_, i) => Math.floor(i / 6) !== inside)],
+      ] as const) {
+        geo.setIndex(index);
         geo.clearGroups();
-        geo.addGroup(0, 30, 0);
-        geo.addGroup(30, 6, 1);
+        wallParts.get(mat)!.push(geo.toNonIndexed());
       }
-      const m = new THREE.Mesh(geo, inside < 0 ? inMat : [outMat, inMat]);
-      m.position.set((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
-      g.add(m);
+      geo.dispose();
       const b = collide ? solid(x0, z0, x1, z1) : null;
       if (b) b.maxY = inside < 0 ? y1 : hh;
     };
@@ -172,20 +210,33 @@ export async function buildHomes(scene: THREE.Scene, boxes: Box[], ballistics: B
     wall(-4.75, -0.6, 1.5, -0.4, -1);
     wall(2.7, -0.6, 4.75, -0.4, -1);
     wall(1.5, -0.6, 2.7, -0.4, -1, 2.1, H, false);
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(9.5, 9.5), floorMat);
-    floor.rotation.x = -Q; floor.position.y = FLOOR + 0.02;
+    for (const [mat, parts] of wallParts) {
+      g.add(new THREE.Mesh(mergeGeometries(parts), mat));
+      parts.forEach((part) => part.dispose());
+    }
     const ceil = new THREE.Mesh(new THREE.PlaneGeometry(9.5, 9.5), ceilMat);
     ceil.rotation.x = Q; ceil.position.y = H;
     const upper = new THREE.Mesh(new THREE.BoxGeometry(10, hh - H, 10), outMat);
     upper.position.y = (hh + H) / 2 + 0.01;
     const roof = new THREE.Mesh(new THREE.ConeGeometry(7.2, def.num % 2 ? 2.6 : 1.4, 4), roofMat);
     roof.position.y = hh + 0.9; roof.rotation.y = Math.PI / 4;
-    g.add(floor, ceil, upper, roof);
+    g.add(ceil, upper, roof);
     // Ковры и лампы под потолком.
-    const rugMat = lambert({ map: canvasTex(24, 16, (c, w, h) => {
+    const rugMat = lambert({ map: canvasTex(192, 128, (c, w, h) => {
       c.fillStyle = '#' + site.tint.toString(16).padStart(6, '0'); c.fillRect(0, 0, w, h);
-      c.strokeStyle = 'rgba(0,0,0,.45)'; c.strokeRect(1.5, 1.5, w - 3, h - 3); c.strokeRect(4.5, 4.5, w - 9, h - 9);
-      c.fillStyle = 'rgba(255,255,255,.18)'; for (let x = 7; x < w - 6; x += 4) c.fillRect(x, 7, 2, 2);
+      c.strokeStyle = '#24231fd9'; c.lineWidth = 5; c.strokeRect(9, 7, w - 18, h - 14);
+      c.strokeStyle = '#e0d3ae86'; c.lineWidth = 1.5; c.strokeRect(15, 13, w - 30, h - 26);
+      c.strokeStyle = '#25251e9e'; c.strokeRect(28, 24, w - 56, h - 48);
+      c.fillStyle = '#ddd1b079';
+      for (let x = 22; x < w - 13; x += 12) for (const y of [19, h - 19]) {
+        c.beginPath(); c.moveTo(x, y - 4); c.lineTo(x + 5, y); c.lineTo(x, y + 4); c.lineTo(x - 5, y); c.fill();
+      }
+      c.strokeStyle = '#22291e9e'; c.lineWidth = 3;
+      for (const x of [w * .3, w * .5, w * .7]) {
+        c.beginPath(); c.moveTo(x, 38); c.lineTo(x + 18, h / 2); c.lineTo(x, h - 38); c.lineTo(x - 18, h / 2); c.closePath(); c.stroke();
+      }
+      c.fillStyle = '#eee2be24';
+      for (let y = 0; y < h; y += 2) c.fillRect(0, y, w, 1);
     }) });
     const shadeMat = lambert({ color: 0x8a6a4a, side: THREE.DoubleSide });
     for (const [x, z, w, d] of [[0.3, 2.3, 3.2, 2.1], [-0.6, -1.5, 2.4, 1.4]]) {
@@ -225,7 +276,7 @@ export async function buildHomes(scene: THREE.Scene, boxes: Box[], ballistics: B
       if (intact) {
         const pane = new THREE.Mesh(new THREE.PlaneGeometry(1.26, 1.46), glassMat);
         pane.position.set(0, 0, 0.09).applyMatrix4(wm); pane.rotation.y = ry;
-        g.add(pane); ballistics.register(pane);
+        windows[side].add(pane); ballistics.register(pane);
       } else piece(glassGeo, holeMat, 0, 0, 0.05, wm);
       if (balcony) {
         piece(new THREE.BoxGeometry(2.2, 0.12, 1.0), plinthMat, 0, -0.95, 0.5, wm); piece(new THREE.BoxGeometry(2.2, 0.9, 0.06), railMat, 0, -0.45, 0.98, wm);
@@ -600,9 +651,24 @@ export async function buildHomes(scene: THREE.Scene, boxes: Box[], ballistics: B
       item('metro', metro, 0.75, -3.2);
     }
 
-    put(A, 'planter_pot_clay', 1.5, 5.45, def.num, { solid: false });
-    put(A, 'planter_box_01', 3.0, 5.35, 0, { solid: false });
-    if (def.num % 2) put(A, 'planter_box_01', -3.2, 5.35, 0, { solid: false });
+    put(g, 'planter_pot_clay', 1.5, 5.45, def.num, { solid: false });
+    put(g, 'planter_box_01', 3.0, 5.35, 0, { solid: false });
+    if (def.num % 2) put(g, 'planter_box_01', -3.2, 5.35, 0, { solid: false });
+    const contact: Box[] = [{ minX: -4.75, maxX: 1.5, minZ: -.6, maxZ: -.4 }, { minX: 2.7, maxX: 4.75, minZ: -.6, maxZ: -.4 }];
+    const bounds = new THREE.Box3();
+    for (const prop of [...A.children, ...B.children]) {
+      if (!prop.userData.propSize || prop.position.y > .16) continue;
+      bounds.setFromObject(prop);
+      const x0 = (bounds.min.x - site.x) * s, x1 = (bounds.max.x - site.x) * s;
+      const z0 = (bounds.min.z - site.z) * s, z1 = (bounds.max.z - site.z) * s;
+      contact.push({ minX: Math.min(x0, x1), maxX: Math.max(x0, x1), minZ: Math.min(z0, z1), maxZ: Math.max(z0, z1) });
+    }
+    const floor = new THREE.Mesh(roomFloor(9.5, 9.5, contact, [
+      { x: .45, z: 3.37, width: 1.4, depth: 1.7, tint: [.10, .15, .22] },
+      { x: -.6, z: -2.65, width: 2.6, depth: 1.9, tint: [.16, .09, .034] },
+    ]), floorMat);
+    floor.rotation.x = -Q; floor.position.y = FLOOR + .02;
+    A.add(floor);
     const BED: Record<HomeId, [number, number]> = { nina: [3.4, -2.7], zoya: [-3.4, -2.6], gena: [-3.4, 2.0], tema: [3.4, 1.8] };
     spots.push({ id: `bed:${def.id}`, kind: 'bed', home: def.id, room: 'A', at: W(...BED[def.id]), title: 'Переждать ночь', text: '', mesh: null });
     // Стёртая комната: серые силуэты и помехи в дверном проёме.
@@ -618,6 +684,7 @@ export async function buildHomes(scene: THREE.Scene, boxes: Box[], ballistics: B
     g.add(lamp);
     gates.set(def.id, { mesh: gate, box: solid(1.5, -0.6, 2.7, -0.4), B, lamp, saved });
     spots.push({ id: `gate:${def.id}`, kind: 'gate', home: def.id, room: 'A', at: W(2.1, -0.2), title: 'Стёртая комната', text: '', mesh: null });
+    freezeTransforms(g);
   }
 
   // Двор между домами.
@@ -671,12 +738,21 @@ export async function buildHomes(scene: THREE.Scene, boxes: Box[], ballistics: B
     },
     hideItem(id) { const m = itemMeshes.get(id); if (m) m.visible = false; },
     inside(p) { for (const h of HOMES) { const c = SITE[h.id]; if (Math.abs(p.x - c.x) < 5 && Math.abs(p.z - c.z) < 5) return h.id; } return null; },
-    update(t, camera, high) {
+    update(t, camera, view, streetVisible) {
       staticTex.offset.set(Math.floor(t * 14) * 0.17, Math.floor(t * 14) * 0.29);
-      for (const { site, rooms } of interiors) {
-        const reach = (high ? 46 : 28) + (rooms[0].visible ? 3 : 0);
-        const show = (site.x - camera.x) ** 2 + (site.z - camera.z) ** 2 < reach * reach;
-        for (const room of rooms) room.visible = show;
+      for (const { site, root, front, passage, first, second, windows } of interiors) {
+        root.visible = streetVisible;
+        if (!streetVisible) continue;
+        const x = (camera.x - site.x) * site.s, z = (camera.z - site.z) * site.s;
+        const reach = (view ? 28 : 46) + (first.visible ? 3 : 0);
+        const inside = camera.y < H + .12 && Math.abs(x) < 5.06 && Math.abs(z) < 5.06;
+        // В окнах этих домов за стеклом глухая стена. С улицы мебель видна только через дверь.
+        first.visible = x * x + z * z < reach * reach && (!view || inside || (z > 4.75 && view.intersectsBox(front)));
+        second.visible = first.visible && (!view || (inside && z < -.23) || view.intersectsBox(passage));
+        windows[0].visible = !view || z > 4.96;
+        windows[1].visible = !view || z < -4.96;
+        windows[2].visible = !view || x < -4.96;
+        windows[3].visible = !view || x > 4.96;
       }
       for (const { lamp } of gates.values()) {
         const origin = lamp.parent!.position, reach = lamp.visible ? 18 : 15;

@@ -7,6 +7,7 @@ import { canvasTex, lambert } from './gfx';
 import type { Spot } from './homes';
 import type { Box } from './logic';
 import { loadModel } from './models';
+import { roomFloor } from './room-light';
 import { WORKSHOP, DEPOT, DISPATCH, SEASON_POINTS, type SeasonProgress, type SeasonSpot } from './season2';
 import type { SurfaceMaterials } from './surface-materials';
 
@@ -31,6 +32,9 @@ export async function buildSeasonWorld(scene: THREE.Scene, boxes: Box[], ballist
   const brick = surfaces.create('masonry', paint('#83766a', '#6b5d54').map!, { color: 0xb3a497, specular: 0x13110e, shininess: 8 }, .048);
   const green = surfaces.create('masonry', paint('#7c8f78', '#6b7662').map!, { color: 0xa1b5a1, specular: 0x101411, shininess: 8 }, .038);
   const floor = surfaces.create('paving', paint('#6e6862', '#58524f', true).map!, { color: 0xa69888, specular: 0x181a1b, shininess: 8 }, .037);
+  const workshopFloor = surfaces.create('paving', paint('#6e6862', '#58524f', true).map!, {
+    color: 0xa69888, specular: 0x181a1b, shininess: 8, vertexColors: true,
+  }, .037);
   const cream = paint('#b0a587', '#7b725e');
   const blue = paint('#657b85', '#485c67');
   const knit = lambert({ map: canvasTex(48, 48, (g) => {
@@ -111,9 +115,10 @@ export async function buildSeasonWorld(scene: THREE.Scene, boxes: Box[], ballist
       ballistics.register(mesh, true);
       return mesh;
     };
-    const room = (x: number, z: number, w: number, d: number, entry: number, material: THREE.Material, h = 3.1) => {
+    const room = (x: number, z: number, w: number, d: number, entry: number, material: THREE.Material, h = 3.1, litFloor?: THREE.BufferGeometry) => {
       const front = z + d / 2, a = x - w / 2, b = x + w / 2, gap = 1.8;
-      box(x, .018, z, w, .09, d, floor);
+      if (litFloor) batch(litFloor.rotateX(-Math.PI / 2).translate(x, FLOOR, z), workshopFloor);
+      else box(x, .018, z, w, .09, d, floor);
       box(x, h, z, w + .65, .22, d + .65, corrugated);
       box(a, h / 2, z, .21, h, d, material, true);
       box(b, h / 2, z, .21, h, d, material, true);
@@ -165,7 +170,14 @@ export async function buildSeasonWorld(scene: THREE.Scene, boxes: Box[], ballist
 
   {
     const w = lay(WORKSHOP);
-    w.room(0, -3.2, 15.5, 11.6, -3, brick);
+    w.room(0, -3.2, 15.5, 11.6, -3, brick, 3.1, roomFloor(15.5, 11.6, [
+      { minX: -.09, maxX: .09, minZ: -5.56, maxZ: -.32 },
+      { minX: -.09, maxX: .09, minZ: 1.34, maxZ: 5.55 },
+      { minX: -6.8, maxX: -5.5, minZ: -.35, maxZ: .55 },
+      { minX: 4.1, maxX: 5.38, minZ: -.43, maxZ: .25 },
+    ], [
+      { x: -3, z: 4.35, width: 1.56, depth: 2.5, tint: [.11, .16, .24] },
+    ]));
     w.sign('РАДИОМАСТЕРСКАЯ', -3, 2.77, 2.74, 4.7);
     w.room(5.6, 7.7, 9.6, 7.2, 5.8, green);
     w.sign('ПРАЧЕЧНАЯ', 5.8, 2.77, 11.43, 3.5);
@@ -341,8 +353,8 @@ export async function buildSeasonWorld(scene: THREE.Scene, boxes: Box[], ballist
     lamp.visible = step.power === 'lamp';
     radio.visible = step.power === 'radio';
   };
-  const update = (viewer: Vec2, high: boolean) => {
-    for (const { centre, root } of groups) root.visible = Math.hypot(centre.x - viewer.x, centre.z - viewer.z) < (high ? 133 : 84);
+  const update = (viewer: Vec2, high: boolean, streetVisible: boolean) => {
+    for (const { centre, root } of groups) root.visible = streetVisible && Math.hypot(centre.x - viewer.x, centre.z - viewer.z) < (high ? 133 : 84);
     if (lamp.visible) bulb.visible = Math.hypot(WORKSHOP.x - viewer.x, WORKSHOP.z - viewer.z) < 17;
   };
   return { spots, footprints, inside, setProgress, update, bus };
